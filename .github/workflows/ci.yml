@@ -43,3 +43,19 @@ jobs:
 
       - name: Run Vietnamese tokenization & fragmentation benchmark
         run: .venv/bin/python checks/bench_tokens.py
+
+      - name: Check standalone spelling upgrades and reproduce the current scorecard
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          uv pip install --python .venv/bin/python -r benchmarks/input-v1/requirements.txt
+          .venv/bin/python checks/check_hf_spelling.py
+          .venv/bin/python benchmarks/input-v1/measure.py HEAD CI "CI reproduction" "$RUNNER_TEMP/input-v1.json"
+          .venv/bin/python - "$RUNNER_TEMP/input-v1.json" <<'PYTHON'
+          import json, sys
+          from pathlib import Path
+          records = [json.loads(p.read_text()) for p in Path("benchmarks/input-v1/runs").glob("*.json")]
+          latest = max(records, key=lambda r: (r["measured_at"], r["label"]))
+          actual = json.loads(Path(sys.argv[1]).read_text())
+          for field in ["suite", "fixture_sha256", "versions", "tokenizers", "matches"]:
+              assert actual[field] == latest[field], f"Scorecard mismatch in {field}"
+          PYTHON

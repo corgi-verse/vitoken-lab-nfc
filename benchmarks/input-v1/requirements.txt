@@ -1,0 +1,5 @@
+tokenizers==0.22.1
+ftfy==6.3.1
+underthesea==9.5.0
+underthesea-core==3.3.2
+pygal==3.0.5

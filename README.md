@@ -24,6 +24,8 @@ Visually identical Vietnamese strings can be encoded using different Unicode cod
   - Audits any Hugging Face `tokenizer.json` for NFC and tone-placement normalizer presence and canonical (`hòa`) vs. new-style (`hoà`) Vietnamese syllable vocabulary coverage (`vi-toknorm --audit-hf-tokenizer path/to/tokenizer.json`).
   - Compiles either `nfc-v1` or `tone-placement-v1` (`NFC` + context-sensitive Vietnamese vowel-cluster `Replace` cascade) directly into a standalone Hugging Face `tokenizer.json` normalizer block so stock Hugging Face `tokenizers` / `transformers` / `vLLM` pipelines normalize NFD and Vietnamese tone placement natively in Rust with zero external Python wrapper (`vi-toknorm --profile tone-placement-v1 --patch-hf-tokenizer tokenizer.json -o tokenizer.vi.json`).
 
+**Choosing a mode.** Keep the default NFC profile for ordinary paste, names, paths, identifiers and quoted text. Select tone placement only when the speaker requests spelling conversion. For a Hugging Face integration, build the default and opt-in tokenizer from separate copies of the original. Offer the choice before encoding. [Side-by-side Vietnamese review](PHAN_HOI.md)
+
 ### Local Setup & Build
 
 Requires CPython 3.12, Rust via `rustup`, and `uv` (builds on macOS and Ubuntu; all text passed to `vi-toknorm` is processed locally):
@@ -207,3 +209,20 @@ Xem thêm [thông báo về mã và dữ liệu bên thứ ba](THIRD_PARTY_NOTIC
 ### Giấy phép
 
 Mã nguồn và tài liệu gốc trong kho này được phát hành theo [Apache License 2.0](LICENSE), cho phép dùng trong sản phẩm thương mại. Xem [NOTICE](NOTICE) để biết thông tin bản quyền.
+
+<!-- input-v1 results -->
+## Benchmark history · Tiến độ qua từng lần đo
+
+Each dot is one measured revision. A point is earned when the complete sequence of token IDs matches the target. The same 38 Vietnamese inputs run through PhoGPT-4B and Qwen2.5-7B, for 76 checks. The user explicitly requests tone conversion on six inputs. All other inputs use NFC. This small development suite measures input fidelity. Model answers and speaker preferences require separate evaluation.
+
+Mỗi chấm là một lần đo trên cùng 38 câu với hai bộ tách token. Chỉ khi người dùng chủ động yêu cầu, công cụ mới đổi vị trí dấu thanh. Bảng ghi ngày **chạy phép đo** theo UTC. M3 và M4 được đo lại từ các phiên bản đã lưu.
+
+![Exact token-ID matches over dated revisions. The table below gives every plotted value.](benchmarks/input-v1/progress.svg)
+
+| Measured (UTC) | Revision | What changed | ViToken Lab | Underthesea | ftfy | 76 checks per tool |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| 2026-11-29 | [M3](https://github.com/corgi-verse/vitoken-lab-nfc/commit/af80eee22e1e6268a93dbb90df9f7b67557cbcbc) | Added the standalone NFC compiler. | 64 | 74 | 64 | [Results](benchmarks/input-v1/runs/2026-11-29-m3.json) |
+| 2026-11-29 | [M4](https://github.com/corgi-verse/vitoken-lab-nfc/commit/ff31135cc9446574e1272abc890e8c938b410e2e) | Added opt-in Vietnamese tone placement. | 74 | 74 | 64 | [Results](benchmarks/input-v1/runs/2026-11-29-m4.json) |
+| 2026-11-29 | [M5](https://github.com/corgi-verse/vitoken-lab-nfc/commit/a78bf480668aac4e4b14d3e1c7cf26b46d9ff667) | Handled uppercase conversion and added a speaker review. | 76 | 74 | 64 | [Results](benchmarks/input-v1/runs/2026-11-29-m5.json) |
+
+[Benchmark method, pinned versions and instructions for the next pass](benchmarks/input-v1/README.md) · [Phiếu góp ý tiếng Việt](PHAN_HOI.md)
