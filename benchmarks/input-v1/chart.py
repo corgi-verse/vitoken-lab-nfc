@@ -34,12 +34,14 @@ for path, run in runs:
            *[str(scores[name][-1]) for name in names], f"[Results]({path.relative_to(ROOT)})"]
     rows.append("| " + " | ".join(row) + " |")
 
+floor = min(min(values) for values in scores.values()) // 10 * 10
+tick_step = max(2, 2 * round((total - floor) / 8))
 chart = pygal.Line(
     width=max(820, 150 * len(runs)), height=320, js=[], show_x_guides=False,
     margin_left=54, margin_right=64,
     legend_at_bottom=True, legend_at_bottom_columns=3, truncate_legend=-1,
     title=f"Exact token-ID matches · {total} possible",
-    range=(min(min(values) for values in scores.values()) // 10 * 10, total),
+    range=(floor, total), y_labels=[*range(floor, total, tick_step), total],
     style=Style(background="white", plot_background="white", foreground="#243346",
                 foreground_strong="#152437", foreground_subtle="#d7e0e8",
                 colors=("#a04b15", "#4264a0", "#007459"), font_family="sans-serif",
@@ -49,7 +51,9 @@ chart.uuid = "vitoken-input-v1"
 chart.x_labels = [f"{r['label']} · {r['measured_at'][:10]}" for _, r in runs]
 # Larger peer dots stay visible as rings at ties.
 for name, size in [("ftfy", 8), ("Underthesea", 8), ("ViToken Lab", 4)]:
-    chart.add(name, scores[name], dots_size=size)
+    points = [{"value": score, "label": run["change"] if name == "ViToken Lab" else name}
+              for score, (_, run) in zip(scores[name], runs)]
+    chart.add(name, points, dots_size=size)
 chart.render_to_file(str(HERE / "progress.svg"))
 
 header = """## Benchmark history · Tiến độ qua từng lần đo
