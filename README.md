@@ -12,12 +12,15 @@
 
 **ViToken Lab** investigates how to reduce input token counts when processing Vietnamese in Large Language Models (LLMs) while preserving exact textual meaning and character-offset provenance.
 
-Visually identical Vietnamese strings can be encoded using different Unicode code-point sequences (for example, precomposed **NFC** `ắ` vs. decomposed **NFD** `a` + breve `\u0306` + acute `\u0301`, or Windows-1258 composite paste where vowel modifiers are precomposed while tone marks float as combining characters). Most LLM BPE tokenizers are trained on NFC text and shatter decomposed or non-canonical Vietnamese syllables into raw byte/diacritic fragments, inflating token counts by **2.0x–2.8x**.
+Visually identical Vietnamese strings can be encoded using different Unicode code-point sequences (for example, precomposed **NFC** `ắ` vs. decomposed **NFD** `a` + breve `\u0306` + acute `\u0301`, or Windows-1258 composite paste where vowel modifiers are precomposed while tone marks float as combining characters). Most LLM BPE tokenizers are trained on NFC text and shatter decomposed or non-canonical Vietnamese syllables into raw byte/diacritic fragments, inflating token counts by **2.0x–3.8x**.
 
-### Profiles
+### Profiles & Hugging Face Tooling
 
 - **`nfc` / `nfc-v1` (Default)**: Strict Unicode 15.0.0 Normalization Form C (`NFC`) in Rust with a zero-copy `Cow::Borrowed` fast path when input is already NFC. Preserves word choice, casing, whitespace, punctuation, and keeps competing tone-placement conventions (**hòa** vs. **hoà**) distinct.
 - **`tone-placement-v1` (Opt-in)**: Runs Unicode 15.0.0 NFC first, then canonicalizes tone-mark placement on well-formed single-tone Vietnamese syllables (`[onset] + [vowel nucleus] + [coda]`, with `qu-` and `gi-` onset disambiguation)—normalizing variants such as **hoà**, **khoẻ**, **thuỷ**, **trừơng**, **qúy**, **gìa** to **hòa**, **khỏe**, **thủy**, **trường**, **quý**, **già** while preserving 100% input code-point provenance (`alignment`).
+- **Hugging Face `tokenizer.json` Auditor & Normalizer Patcher (`vi_toknorm.hf`)**:
+  - Audits any Hugging Face `tokenizer.json` for NFC normalizer presence and canonical (`hòa`) vs. new-style (`hoà`) Vietnamese syllable vocabulary coverage (`vi-toknorm --audit-hf-tokenizer path/to/tokenizer.json`).
+  - Patches any `tokenizer.json` that shipped without an NFC normalizer (`normalizer: null` or `Sequence` missing NFC) so Hugging Face's Rust `tokenizers` engine enforces NFC automatically (`vi-toknorm --patch-hf-tokenizer tokenizer.json -o tokenizer.nfc.json`).
 
 ### Local Setup & Build
 
@@ -46,6 +49,13 @@ To also canonicalize Vietnamese syllable tone placement, pass `--profile tone-pl
 .venv/bin/python -c 'import sys; sys.stdout.write("hoà bình và sức khoẻ\n")' | .venv/bin/vi-toknorm --profile tone-placement-v1
 ```
 
+To audit or patch a Hugging Face `tokenizer.json` file:
+
+```sh
+.venv/bin/vi-toknorm --audit-hf-tokenizer path/to/tokenizer.json
+.venv/bin/vi-toknorm --patch-hf-tokenizer path/to/tokenizer.json -o path/to/tokenizer.nfc.json
+```
+
 ### Verification & Token Benchmark
 
 Download the official Unicode 15.0.0 conformance test file (if you agree to the [Unicode License](https://www.unicode.org/license.txt)) and run the verification suite and token benchmark:
@@ -58,7 +68,12 @@ curl -fsSL https://www.unicode.org/license.txt -o .cache/UNICODE-LICENSE.txt
 .venv/bin/python checks/bench_tokens.py
 ```
 
-`checks/verify.py` verifies the SHA-256 of `NormalizationTest.txt` and runs **19,074** official Unicode conformance rows (**95,370** NFC assertions), **10,000** seeded property tests (verifying idempotence, exact input code-point partition coverage, and forward/backward multi-span `Edit` reconstruction across both `nfc-v1` and `tone-placement-v1`), **50** curated Vietnamese and Unicode edge cases, and **4** invalid UTF-8 rejection tests.
+To fetch and benchmark real open-weight Hugging Face `tokenizer.json` files alongside OpenAI `tiktoken`:
+
+```sh
+.venv/bin/python checks/bench_tokens.py --fetch-hf
+uv run --python 3.12.14 --with dist/*.whl --with tiktoken --with tokenizers python checks/bench_tokens.py
+```
 
 ### Progress & Benchmark Scorecard
 
@@ -68,29 +83,36 @@ curl -fsSL https://www.unicode.org/license.txt -o .cache/UNICODE-LICENSE.txt
 - [x] **Milestone 2 — Vietnamese Tone-Placement Profile (`tone-placement-v1`), Granular Edit Spans & Token Benchmark (`checks/bench_tokens.py`)**:
   - Added opt-in `--profile tone-placement-v1` in Rust (`src/lib.rs`) canonicalizing Vietnamese syllable tone placement (`hoà` → `hòa`, `khoẻ` → `khỏe`, `thuỷ` → `thủy`, `trừơng` → `trường`, `qúy` → `quý`, `gìa` → `già`) with full provenance preservation even on mixed NFD + displaced-tone inputs.
   - Upgraded `normalize_with_edits()` in Python (`python/vi_toknorm/__init__.py`) to emit minimal per-cluster `Edit` spans derived from the Rust `alignment` partition rather than a single prefix/suffix bounding box.
-  - Added `checks/bench_tokens.py` measuring four trackable metrics across 5 Vietnamese input categories (offline reference tokenizer `vi-bpe-ref-v1`, plus OpenAI `o200k_base` and `cl100k_base` when `tiktoken` is present):
+  - Added `checks/bench_tokens.py` measuring four trackable metrics across 5 Vietnamese input categories:
     1. **Encoding Token Tax ($\tau_{\text{enc}}$)**: Ratio of tokens before vs. after normalization (`1.00x` = zero encoding penalty).
     2. **Tokens Saved (`Saved %`)**: Percentage reduction in input tokens.
     3. **Syllable Fertility ($F_{\text{syl}}$)**: Average tokens per Vietnamese syllable (`1.000` is the 1-token-per-syllable floor).
     4. **Sub-Syllable Fragmentation Rate (`SFR %`)**: Percentage of Vietnamese syllables split into $\ge 2$ sub-tokens.
-- [ ] **Upcoming Milestones**: `strip-diacritics-v1`, `teencode-v1`, and a direct Hugging Face `tokenizers` normalizer integration.
+- [x] **Milestone 3 — Hugging Face `tokenizer.json` Auditor, NFC Normalizer Patcher & 12-Model Benchmark (`python/vi_toknorm/hf.py`)**:
+  - Added `audit_tokenizer_json()` and `patch_tokenizer_json()` (plus CLI flags `--audit-hf-tokenizer` and `--patch-hf-tokenizer`) to audit and fix missing NFC normalizers in Hugging Face `tokenizer.json` files.
+  - Audited and benchmarked **9 production Hugging Face tokenizers** (`PhoGPT-4B`, `VinaLLaMA-7B`, `Gemma 3`, `Llama 3.1`, `Mistral-Nemo Tekken`, `Qwen 2.5`, `Sailor2`, `DeepSeek-V3`, `BGE-M3`) alongside OpenAI `o200k_base`, `cl100k_base`, and the offline reference `vi-bpe-ref-v1`.
+- [ ] **Upcoming Milestones**: `strip-diacritics-v1` and `teencode-v1` profiles.
 
-#### Measured Benchmark Scorecard (`checks/bench_tokens.py`)
+#### Cross-Model Audit & Benchmark Summary (12 Tokenizers)
 
-Rust normalization throughput measured at **~89–92 MB/s** (`nfc-v1`) and **~37–38 MB/s** (`tone-placement-v1`) on Apple Silicon (`100%` provenance partition & edit-reconstruction gate passing):
+7 out of 9 audited open-weight Hugging Face `tokenizer.json` files ship **without** an NFC normalizer (including Vietnam's own flagship monolingual models `vinai/PhoGPT-4B` and `vilm/vinallama-7b-chat`), and 8 out of 9 store traditional tone placement (`hòa`: `4/8` to `8/8` in vocab) far more densely than new-style tone placement (`hoà`: `0/8` to `2/8` in vocab):
 
-| Category | Profile | `o200k_base` Tokens | Encoding Tax ($\tau_{\text{enc}}$) | `o200k_base` Saved | Syllable Fertility ($F_{\text{syl}}$) | Sub-Syllable Frag (`SFR %`) | Offline Ref (`vi-bpe-ref-v1`) Saved |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **`nfc_canonical`** *(160 syllables, control)* | `raw` / `nfc-v1` / `tone-placement-v1` | 196 | **1.00x** | 0.00% | 1.225 | 13.12% | 0.00% (171 → 171) |
-| **`nfd_decomposed`** *(160 syllables, macOS/PDF NFD)* | `raw` | 542 | **2.77x** | 0.00% | 3.388 | 86.88% | 0.00% (456 tokens) |
-| | `nfc-v1` | 196 | **1.00x** | **63.84%** | **1.225** | **13.12%** | **62.50%** (456 → 171) |
-| **`win1258_composite`** *(160 syllables, floating tones)* | `raw` | 423 | **2.16x** | 0.00% | 2.644 | 73.12% | 0.00% (348 tokens) |
-| | `nfc-v1` | 196 | **1.00x** | **53.66%** | **1.225** | **13.12%** | **50.86%** (348 → 171) |
-| **`tone_placement_variants`** *(119 syllables, already NFC)* | `raw` / `nfc-v1` | 184 | **1.27x** | 0.00% | 1.546 | 31.09% | 0.00% (173 tokens) |
-| | `tone-placement-v1` | 145 | **1.00x** | **21.20%** | **1.218** | **11.76%** | **24.86%** (173 → 130) |
-| **`mixed_real_world`** *(88 syllables, chat/URL/emoji)* | `raw` | 142 | **1.18x** | 0.00% | 1.614 | 28.41% | 0.00% (138 tokens) |
-| | `nfc-v1` | 127 | **1.06x** | 10.56% | 1.443 | 22.73% | 9.42% (138 → 125) |
-| | `tone-placement-v1` | 120 | **1.00x** | **15.49%** | **1.364** | **15.91%** | **15.22%** (138 → 117) |
+| Model / Tokenizer | Vocab Size | `tokenizer.json` Has NFC | Trad (`hòa`) in Vocab | New (`hoà`) in Vocab | NFC Fertility ($F_{\text{syl}}$) | NFD Tax ($\tau_{\text{enc}}$) | NFD Saved (`nfc-v1`) | Win-1258 Saved (`nfc-v1`) | Tone-Variant Saved (`tone-placement-v1`) | Tone-Variant `SFR %` (Before → After) |
+| :--- | ---: | :---: | :---: | :---: | ---: | ---: | ---: | ---: | ---: | :---: |
+| **`vinai/PhoGPT-4B`** *(VN native)* | 20,480 | No (`None`) | **8/8** | 0/8 | **1.069** | **2.75x** | **63.7%** | **35.2%** | **26.6%** | 28.6% → **0.0%** |
+| **`vilm/vinallama-7b-chat`** *(VN Llama)* | 46,303 | No (`Prepend+Replace`) | **8/8** | 8/8 | **1.119** | **3.00x** | **66.7%** | **49.9%** | **18.3%** | 18.5% → **1.7%** |
+| **`unsloth/gemma-3-4b-it`** *(Gemma 3)* | 262,144 | No (`Replace`) | **8/8** | 2/8 | **1.125** | **2.48x** | **59.6%** | **46.3%** | **23.7%** | 24.4% → **1.7%** |
+| **`NousResearch/Meta-Llama-3.1-8B`** | 128,000 | No (`None`) | **7/8** | 1/8 | **1.163** | **2.98x** | **66.5%** | **55.7%** | **23.9%** | 26.1% → **2.5%** |
+| **`mistralai/Mistral-Nemo-Base-2407`** | 131,072 | No (`None`) | **4/8** | 0/8 | **1.188** | **3.83x** | **73.9%** | **64.9%** | **21.3%** | 30.2% → **9.2%** |
+| **`Qwen/Qwen2.5-7B`** | 151,643 | Yes (`NFC`) | **7/8** | 1/8 | **1.194** | 1.00x | 0.0%* | 0.0%* | **22.9%** | 30.2% → **5.9%** |
+| **`sail/Sailor2-8B`** *(SEA LLM)* | 151,643 | Yes (`NFC`) | **7/8** | 1/8 | **1.194** | 1.00x | 0.0%* | 0.0%* | **22.9%** | 30.2% → **5.9%** |
+| **`BAAI/bge-m3`** *(Multilingual RAG)* | 250,002 | No (`Precompiled`) | **8/8** | 2/8 | **1.081** | **1.34x** | **25.4%** | **44.5%** | **27.2%** | 24.4% → **0.8%** |
+| **`deepseek-ai/DeepSeek-V3`** | 128,000 | No (`Sequence[]`) | 0/8 | 0/8 | 1.956 | **1.91x** | **47.6%** | **36.4%** | **7.1%** | 74.8% → 72.3% |
+| **OpenAI `o200k_base`** *(GPT-4o / o-series)* | 200,000 | No | — | — | **1.225** | **2.77x** | **63.8%** | **53.7%** | **21.2%** | 30.2% → **10.9%** |
+| **OpenAI `cl100k_base`** *(GPT-4 legacy)* | 100,256 | No | — | — | 2.194 | **1.97x** | **49.3%** | **34.8%** | **6.7%** | 81.5% → 79.8% |
+| **`vi-bpe-ref-v1`** *(Offline Reference)* | — | No | **8/8** | 0/8 | **1.069** | **2.67x** | **62.5%** | **50.9%** | **24.9%** | 28.6% → **0.0%** |
+
+*\*Note: `Qwen2.5-7B` and `Sailor2-8B` already embed `{"type": "NFC"}` in their `tokenizer.json` normalizer (handling NFD internally), but still suffer a **30.2% sub-syllable fragmentation rate** on Vietnamese tone-placement variants that `vi-toknorm --profile tone-placement-v1` reduces to **5.9%** (saving **22.9%** of tokens).*
 
 ### License
 
@@ -137,6 +159,13 @@ Nếu muốn chuẩn hóa thêm vị trí dấu thanh trên âm tiết tiếng V
 .venv/bin/python -c 'import sys; sys.stdout.write("hoà bình và sức khoẻ\n")' | .venv/bin/vi-toknorm --profile tone-placement-v1
 ```
 
+Để kiểm tra hoặc vá tệp `tokenizer.json` của Hugging Face bị thiếu bước chuẩn hóa NFC:
+
+```sh
+.venv/bin/vi-toknorm --audit-hf-tokenizer path/to/tokenizer.json
+.venv/bin/vi-toknorm --patch-hf-tokenizer path/to/tokenizer.json -o path/to/tokenizer.nfc.json
+```
+
 ### Tự kiểm tra
 
 Tải bộ kiểm tra chính thức Unicode 15.0.0 nếu bạn đồng ý với điều khoản Unicode, rồi chạy kiểm tra tương thích, ánh xạ vị trí và đo số lượng token tiếng Việt. Tệp dữ liệu kiểm tra được tải riêng và trình kiểm tra xác minh SHA-256 của tệp. [Điều khoản Unicode](https://www.unicode.org/license.txt)
@@ -158,7 +187,10 @@ Kết quả kiểm tra dự kiến gồm 19.074 dòng dữ liệu Unicode, 95.37
   - Bổ sung cấu hình tùy chọn `--profile tone-placement-v1` trong Rust để chuẩn hóa vị trí dấu thanh trên âm tiết tiếng Việt (`hoà` → `hòa`, `khoẻ` → `khỏe`, `thuỷ` → `thủy`, `trừơng` → `trường`, `qúy` → `quý`, `gìa` → `già`) mà vẫn bảo toàn 100% ánh xạ nguồn (`alignment`).
   - Nâng cấp `normalize_with_edits()` trong Python (`python/vi_toknorm/__init__.py`) để xuất danh sách các đoạn sửa tối thiểu (`edits`) tách biệt theo từng cụm ký tự thay đổi.
   - Bổ sung bộ đo kiểm `checks/bench_tokens.py` đo 4 chỉ số: **Hệ số đội token (`Encoding Tax`)**, **Tỷ lệ tiết kiệm token (`Saved %`)**, **Số token trên mỗi âm tiết (`Syllable Fertility`)**, và **Tỷ lệ vỡ âm tiết (`SFR %`)**.
-- [ ] **Mốc tiếp theo**: `strip-diacritics-v1`, `teencode-v1`, và tích hợp trực tiếp với bộ tách token Hugging Face `tokenizers`.
+- [x] **Mốc 3 — Kiểm toán & Vá `tokenizer.json` Hugging Face (`python/vi_toknorm/hf.py`) và Đo kiểm 12 Bộ tách Token**:
+  - Bổ sung `audit_tokenizer_json()` và `patch_tokenizer_json()` (cùng cờ CLI `--audit-hf-tokenizer`, `--patch-hf-tokenizer`) để phát hiện và vá tự động các tệp `tokenizer.json` thiếu bước NFC.
+  - Thực nghiệm trên 9 bộ tách token mã nguồn mở lớn (`PhoGPT-4B`, `VinaLLaMA-7B`, `Gemma 3`, `Llama 3.1`, `Mistral-Nemo Tekken`, `Qwen 2.5`, `Sailor2`, `DeepSeek-V3`, `BGE-M3`) cùng `o200k_base` và `cl100k_base` của OpenAI (xem bảng tổng hợp ở phần tiếng Anh phía trên).
+- [ ] **Mốc tiếp theo**: Cấu hình `strip-diacritics-v1` và `teencode-v1`.
 
 Xem thêm [thông báo về mã và dữ liệu bên thứ ba](THIRD_PARTY_NOTICES.md).
 

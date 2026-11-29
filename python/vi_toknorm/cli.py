@@ -1,17 +1,62 @@
-"""Read strict UTF-8 from standard input and write the NFC result."""
+"""Read strict UTF-8 from standard input and write the normalized result, or audit/patch Hugging Face tokenizers."""
 import argparse
 import json
 import sys
 from dataclasses import asdict
+from pathlib import Path
 
-from . import normalize, normalize_with_edits
+from . import (
+    audit_tokenizer_json,
+    normalize,
+    normalize_with_edits,
+    patch_tokenizer_json,
+)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="vi-toknorm", description=__doc__)
     parser.add_argument("--profile", default="nfc")
-    parser.add_argument("--alignment", action="store_true", help="Write JSON with source spans.")
+    parser.add_argument(
+        "--alignment", action="store_true", help="Write JSON with source spans."
+    )
+    parser.add_argument(
+        "--audit-hf-tokenizer",
+        type=Path,
+        metavar="PATH",
+        help="Audit a Hugging Face tokenizer.json file and print JSON report.",
+    )
+    parser.add_argument(
+        "--patch-hf-tokenizer",
+        type=Path,
+        metavar="PATH",
+        help="Ensure a Hugging Face tokenizer.json enforces NFC normalization.",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        metavar="PATH",
+        help="Output path when using --patch-hf-tokenizer (defaults to stdout).",
+    )
     args = parser.parse_args(argv)
+
+    if args.audit_hf_tokenizer is not None:
+        audit = audit_tokenizer_json(args.audit_hf_tokenizer)
+        sys.stdout.buffer.write(
+            (json.dumps(asdict(audit), ensure_ascii=False) + "\n").encode("utf-8")
+        )
+        return 0
+
+    if args.patch_hf_tokenizer is not None:
+        patched = patch_tokenizer_json(
+            args.patch_hf_tokenizer, output_path=args.output
+        )
+        if args.output is None:
+            sys.stdout.buffer.write(
+                (json.dumps(patched, ensure_ascii=False) + "\n").encode("utf-8")
+            )
+        return 0
+
     try:
         text = sys.stdin.buffer.read().decode("utf-8", errors="strict")
     except UnicodeDecodeError as exc:

@@ -8,7 +8,14 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from vi_toknorm import UNICODE_VERSION, Edit, normalize, normalize_with_edits
+from vi_toknorm import (
+    UNICODE_VERSION,
+    Edit,
+    audit_tokenizer_json,
+    normalize,
+    normalize_with_edits,
+    patch_tokenizer_json,
+)
 
 VECTOR_SHA256 = "fb9ac8cc154a80cad6caac9897af55a4e75176af6f4e2bb6edc2bf8b1d57f326"
 SEED = 20261128
@@ -232,6 +239,31 @@ def curated_checks():
         check=True,
     )
     assert tp_cli.stdout == "hòa bình\n".encode()
+
+    # Verify Hugging Face tokenizer.json audit and NFC normalizer patching
+    dummy_hf = {
+        "model": {"type": "BPE", "vocab": {"▁hòa": 0, "▁hóa": 1, "▁hoà": 2}},
+        "normalizer": None,
+    }
+    audit_before = audit_tokenizer_json(dummy_hf, name="dummy/bpe")
+    assert not audit_before.has_nfc and audit_before.vocab_size == 3
+    assert audit_before.traditional_tone_vocab_hits == 2
+    assert audit_before.new_style_tone_vocab_hits == 1
+    patched_hf = patch_tokenizer_json(dummy_hf)
+    audit_after = audit_tokenizer_json(patched_hf, name="dummy/bpe")
+    assert audit_after.has_nfc and patched_hf["normalizer"] == {"type": "NFC"}
+    assert patch_tokenizer_json(patched_hf) == patched_hf
+
+    seq_hf = {
+        "model": {"type": "BPE", "vocab": {}},
+        "normalizer": {
+            "type": "Sequence",
+            "normalizers": [{"type": "Prepend", "prepend": "▁"}],
+        },
+    }
+    patched_seq = patch_tokenizer_json(seq_hf)
+    assert audit_tokenizer_json(patched_seq).has_nfc
+    assert patched_seq["normalizer"]["normalizers"][0] == {"type": "NFC"}
     for invalid in (b"x\xffy", b"x\xed\xa0\x80", b"x\xc0\x80", b"x\xe2\x82"):
         rejected = subprocess.run(cli, input=invalid, capture_output=True, check=False)
         assert rejected.returncode == 2 and not rejected.stdout and b"byte 1" in rejected.stderr

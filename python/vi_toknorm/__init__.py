@@ -2,8 +2,20 @@
 from dataclasses import dataclass
 
 from . import _native
+from .hf import TokenizerAudit, audit_tokenizer_json, patch_tokenizer_json
 
 UNICODE_VERSION = _native.UNICODE_VERSION
+
+__all__ = [
+    "UNICODE_VERSION",
+    "Edit",
+    "NormalizationResult",
+    "TokenizerAudit",
+    "audit_tokenizer_json",
+    "normalize",
+    "normalize_with_edits",
+    "patch_tokenizer_json",
+]
 
 _PROFILES = {
     "nfc": "nfc-v1",

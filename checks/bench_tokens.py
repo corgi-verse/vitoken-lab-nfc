@@ -1,12 +1,33 @@
-"""Benchmark token reduction, syllable fertility, and sub-syllable fragmentation across profiles."""
+"""Benchmark token reduction, syllable fertility, sub-syllable fragmentation, and HF tokenizer.json audits."""
 import argparse
+import dataclasses
 import json
+import os
 import re
 import time
 import unicodedata
+import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 
-from vi_toknorm import normalize, normalize_with_edits
+from vi_toknorm import (
+    audit_tokenizer_json,
+    normalize,
+    normalize_with_edits,
+    patch_tokenizer_json,
+)
+
+HF_REFERENCE_REPOS: tuple[str, ...] = (
+    "vinai/PhoGPT-4B",
+    "vilm/vinallama-7b-chat",
+    "sail/Sailor2-8B",
+    "Qwen/Qwen2.5-7B",
+    "NousResearch/Meta-Llama-3.1-8B",
+    "unsloth/gemma-3-4b-it",
+    "mistralai/Mistral-Nemo-Base-2407",
+    "deepseek-ai/DeepSeek-V3",
+    "BAAI/bge-m3",
+)
 
 # Base canonical sentences (NFC + canonical traditional tone placement)
 _CANONICAL_SENTENCES = (
@@ -74,14 +95,7 @@ def extract_syllables(text: str) -> list[str]:
 
 
 class ReferenceNfcBpeTokenizer:
-    """Deterministic offline reference subword tokenizer trained on canonical NFC Vietnamese syllables.
-
-    Models standard BPE vocabulary behavior without requiring external network downloads:
-    - Known canonical NFC Vietnamese syllables (with optional leading space) encode as 1 token.
-    - Multi-char ASCII words up to 6 chars encode as 1 token; longer words split into 4-char subwords.
-    - Syllables with uncomposed combining marks or non-canonical tone placement split at the unmerged
-      diacritic or vowel cluster boundary, matching observed BPE sub-syllable fragmentation.
-    """
+    """Deterministic offline reference subword tokenizer trained on canonical NFC Vietnamese syllables."""
 
     name = "vi-bpe-ref-v1"
 
@@ -101,22 +115,17 @@ class ReferenceNfcBpeTokenizer:
         self._canonical_syllables = frozenset(vocab)
 
     def count_word_tokens(self, word: str) -> int:
-        # 1. Exact canonical NFC syllable in vocabulary -> 1 token
         if word in self._canonical_syllables or word.lower() in self._canonical_syllables:
             return 1
-        # 2. Pure ASCII word (e.g., English / URLs)
         if word.isascii():
             return max(1, (len(word) + 3) // 4)
-        # 3. Count uncomposed combining marks (each unmerged combining mark forces a separate BPE token)
         combining_count = sum(1 for c in word if unicodedata.combining(c) != 0)
         if combining_count > 0:
             base_count = len(word) - combining_count
             return max(2, (base_count + 2) // 3 + combining_count)
-        # 4. Precomposed NFC word not in canonical syllable vocab (e.g., non-canonical tone placement)
         return max(2, (len(word) + 1) // 2)
 
     def count_text_tokens(self, text: str) -> int:
-        # Split into word runs and punctuation/whitespace runs
         tokens = 0
         pos = 0
         for match in _WORD_RE.finditer(text):
@@ -142,14 +151,70 @@ class TiktokenAdapter:
         self._enc = tiktoken.get_encoding(encoding_name)
 
     def count_word_tokens(self, word: str) -> int:
-        # Measure with a leading space (standard sentence-internal BPE context)
-        return len(self._enc.encode(" " + word))
+        return min(
+            len(self._enc.encode(word)),
+            len(self._enc.encode(" " + word)),
+        )
 
     def count_text_tokens(self, text: str) -> int:
         return len(self._enc.encode(text))
 
 
-def load_tokenizers() -> list:
+class HuggingFaceTokenizerAdapter:
+    """Adapter around Hugging Face `tokenizers.Tokenizer` loaded from a local `tokenizer.json`."""
+
+    def __init__(self, path: Path, name: str | None = None) -> None:
+        from tokenizers import Tokenizer
+
+        self.name = name or path.stem.replace("_", "/", 1)
+        self._tok = Tokenizer.from_file(str(path))
+
+    def count_word_tokens(self, word: str) -> int:
+        return min(
+            len(self._tok.encode(word, add_special_tokens=False).ids),
+            len(self._tok.encode(" " + word, add_special_tokens=False).ids),
+        )
+
+    def count_text_tokens(self, text: str) -> int:
+        return len(self._tok.encode(text, add_special_tokens=False).ids)
+
+
+def _read_hf_token() -> str | None:
+    env_tok = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    if env_tok:
+        return env_tok.strip()
+    token_path = Path.home() / ".cache" / "huggingface" / "token"
+    if token_path.is_file():
+        return token_path.read_text(encoding="utf-8").strip() or None
+    return None
+
+
+def fetch_hf_tokenizers(cache_dir: Path) -> list[Path]:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    token = _read_hf_token()
+    fetched: list[Path] = []
+    for repo in HF_REFERENCE_REPOS:
+        slug = repo.replace("/", "_")
+        dest = cache_dir / f"{slug}.json"
+        if dest.is_file() and dest.stat().st_size > 0:
+            fetched.append(dest)
+            continue
+        url = f"https://huggingface.co/{repo}/resolve/main/tokenizer.json"
+        headers = {"User-Agent": "vi-toknorm-bench/0.1"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                dest.write_bytes(resp.read())
+            fetched.append(dest)
+        except Exception:
+            if dest.exists():
+                dest.unlink()
+    return fetched
+
+
+def load_tokenizers(hf_dir: Path) -> list:
     tokenizers: list = [ReferenceNfcBpeTokenizer()]
     try:
         import tiktoken  # noqa: F401
@@ -158,7 +223,30 @@ def load_tokenizers() -> list:
     else:
         for enc_name in ("o200k_base", "cl100k_base"):
             tokenizers.append(TiktokenAdapter(enc_name))
+
+    if hf_dir.is_dir():
+        try:
+            import tokenizers as _hf_tok  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            for path in sorted(hf_dir.glob("*.json")):
+                tokenizers.append(HuggingFaceTokenizerAdapter(path))
     return tokenizers
+
+
+def audit_cached_hf_tokenizers(hf_dir: Path) -> list[dict]:
+    if not hf_dir.is_dir():
+        return []
+    audits: list[dict] = []
+    for path in sorted(hf_dir.glob("*.json")):
+        repo_name = path.stem.replace("_", "/", 1)
+        audit = audit_tokenizer_json(path, name=repo_name)
+        patched = patch_tokenizer_json(path)
+        patched_audit = audit_tokenizer_json(patched, name=repo_name)
+        assert patched_audit.has_nfc
+        audits.append(dataclasses.asdict(audit))
+    return audits
 
 
 @dataclass(frozen=True)
@@ -188,7 +276,6 @@ def evaluate_category(
             text = aligned.text
             if aligned.changed:
                 changed_sentences += 1
-            # Verify alignment partition & edit reconstruction on every benchmark sample
             assert len(aligned.alignment) == len(text)
             assert {
                 idx
@@ -236,9 +323,11 @@ def measure_throughput_mb_s(datasets: dict[str, tuple[str, ...]], profile: str) 
     return round((byte_len * iters) / (1024 * 1024) / elapsed, 2)
 
 
-def run_benchmark() -> dict:
+def run_benchmark(hf_dir: Path | None = None) -> dict:
+    resolved_hf_dir = hf_dir or (Path(__file__).resolve().parent.parent / ".cache" / "hf")
     datasets = build_datasets()
-    tokenizers = load_tokenizers()
+    tokenizers = load_tokenizers(resolved_hf_dir)
+    hf_audits = audit_cached_hf_tokenizers(resolved_hf_dir)
     results: dict = {
         "unicode": unicodedata.unidata_version,
         "throughput_mb_s": {
@@ -246,6 +335,7 @@ def run_benchmark() -> dict:
             "tone-placement-v1": measure_throughput_mb_s(datasets, "tone-placement-v1"),
         },
         "provenance_and_reconstruction_verified": True,
+        "hf_tokenizer_audits": hf_audits,
         "tokenizers": {},
     }
 
@@ -284,7 +374,6 @@ def run_benchmark() -> dict:
             }
         results["tokenizers"][tok.name] = tok_report
 
-    # Self-check gates on the deterministic reference tokenizer
     ref = results["tokenizers"]["vi-bpe-ref-v1"]
     assert ref["nfc_canonical"]["nfc_changed_sentences"] == 0
     assert ref["nfc_canonical"]["tone_placement_changed_sentences"] == 0
@@ -310,6 +399,24 @@ def format_table(results: dict) -> str:
         f"Rust Throughput: nfc-v1={tp['nfc-v1']} MB/s, tone-placement-v1={tp['tone-placement-v1']} MB/s | "
         f"Provenance Gate: PASS)"
     )
+    if results.get("hf_tokenizer_audits"):
+        lines.append("")
+        lines.append("=== Hugging Face tokenizer.json Audit (.cache/hf) ===")
+        a_hdr = (
+            f"{'Model / Tokenizer':<34} | {'Type':<7} | {'Vocab':>7} | {'Has NFC':<7} | "
+            f"{'Normalizer':<30} | {'Trad (hòa) Vocab':>16} | {'New (hoà) Vocab':>15}"
+        )
+        lines.append(a_hdr)
+        lines.append("-" * len(a_hdr))
+        for a in results["hf_tokenizer_audits"]:
+            lines.append(
+                f"{a['name']:<34} | {a['model_type']:<7} | {a['vocab_size']:>7} | "
+                f"{str(a['has_nfc']):<7} | {a['normalizer_type'][:30]:<30} | "
+                f"{a['traditional_tone_vocab_hits']:>13}/{a['probe_total']} | "
+                f"{a['new_style_tone_vocab_hits']:>12}/{a['probe_total']}"
+            )
+        lines.append("-" * len(a_hdr))
+
     for tok_name, categories in results["tokenizers"].items():
         lines.append("")
         lines.append(f"=== Tokenizer: {tok_name} ===")
@@ -336,8 +443,21 @@ def format_table(results: dict) -> str:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="bench_tokens", description=__doc__)
     parser.add_argument("--json", action="store_true", help="Write JSON scorecard only.")
+    parser.add_argument(
+        "--fetch-hf",
+        action="store_true",
+        help="Download reference Hugging Face tokenizer.json files into .cache/hf.",
+    )
+    parser.add_argument(
+        "--hf-dir",
+        type=Path,
+        default=Path(__file__).resolve().parent.parent / ".cache" / "hf",
+        help="Directory containing cached Hugging Face tokenizer.json files.",
+    )
     args = parser.parse_args(argv)
-    results = run_benchmark()
+    if args.fetch_hf:
+        fetch_hf_tokenizers(args.hf_dir)
+    results = run_benchmark(args.hf_dir)
     if args.json:
         print(json.dumps(results, ensure_ascii=False))
     else:
