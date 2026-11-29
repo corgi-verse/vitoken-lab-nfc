@@ -8,10 +8,51 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from vi_toknorm import UNICODE_VERSION, normalize, normalize_with_edits
+from vi_toknorm import UNICODE_VERSION, Edit, normalize, normalize_with_edits
 
 VECTOR_SHA256 = "fb9ac8cc154a80cad6caac9897af55a4e75176af6f4e2bb6edc2bf8b1d57f326"
 SEED = 20261128
+
+
+def _verify_alignment_and_edits(source: str, aligned) -> None:
+    result = aligned.text
+    assert len(aligned.alignment) == len(result)
+    assert all(
+        ranges and all(0 <= start < end <= len(source) for start, end in ranges)
+        for ranges in aligned.alignment
+    )
+    assert {
+        index
+        for ranges in aligned.alignment
+        for start, end in ranges
+        for index in range(start, end)
+    } == set(range(len(source)))
+
+    if source == result:
+        assert not aligned.changed and aligned.edits == ()
+        return
+
+    assert aligned.changed and len(aligned.edits) >= 1
+    forward = source
+    backward = result
+    prev_in = len(source) + 1
+    prev_out = len(result) + 1
+    for edit in reversed(aligned.edits):
+        in_s, in_e = edit.input_span
+        out_s, out_e = edit.output_span
+        assert 0 <= in_s < in_e <= len(source)
+        assert 0 <= out_s < out_e <= len(result)
+        assert in_e < prev_in and out_e < prev_out
+        prev_in, prev_out = in_s, out_s
+        if edit.original is not None or edit.replacement is not None:
+            assert edit.original == source[in_s:in_e]
+            assert edit.replacement == result[out_s:out_e]
+            assert edit.original != edit.replacement
+            forward = forward[:in_s] + edit.replacement + forward[in_e:]
+            backward = backward[:out_s] + edit.original + backward[out_e:]
+    if aligned.edits[0].original is not None:
+        assert forward == result
+        assert backward == source
 
 
 def vector_checks(vectors):
@@ -47,37 +88,125 @@ def generated_checks():
         result = normalize(source)
         assert result == unicodedata.normalize("NFC", source), i
         assert normalize(result) == result, i
+        tp_result = normalize(source, profile="tone-placement-v1")
+        assert normalize(tp_result, profile="tone-placement-v1") == tp_result, i
         if i % 20 == 0:
-            aligned = normalize_with_edits(source)
-            assert aligned.text == result and len(aligned.alignment) == len(result)
-            assert all(ranges and all(0 <= start < end <= len(source) for start, end in ranges)
-                       for ranges in aligned.alignment)
-            assert {index for ranges in aligned.alignment for start, end in ranges
-                    for index in range(start, end)} == set(range(len(source)))
+            aligned = normalize_with_edits(source, retain_edit_text=True)
+            assert aligned.text == result
+            _verify_alignment_and_edits(source, aligned)
+            tp_aligned = normalize_with_edits(
+                source, profile="tone-placement-v1", retain_edit_text=True
+            )
+            assert tp_aligned.text == tp_result
+            _verify_alignment_and_edits(source, tp_aligned)
 
 
 def curated_checks():
     cases = {
         "A Đẹp  \tไทย👩‍💻\nhttps://a.example/42?X=OK\0": "A Đẹp  \tไทย👩‍💻\nhttps://a.example/42?X=OK\0",
-        "a\u0306\u0301": "ắ", "\u0344": "\u0308\u0301", "가": "가",
+        "a\u0306\u0301": "ắ",
+        "\u0344": "\u0308\u0301",
+        "가": "가",
         "hòa hoà  ko  Ａ  ﬁ  nam năm nấm": "hòa hoà  ko  Ａ  ﬁ  nam năm nấm",
-        "👩a\u0301\u0323": "👩ạ\u0301", "\u0315\u0300": "\u0300\u0315",
-        "a\u0301 at both ends a\u0323": "á at both ends ạ", "": "",
+        "👩a\u0301\u0323": "👩ạ\u0301",
+        "\u0315\u0300": "\u0300\u0315",
+        "a\u0301 at both ends a\u0323": "á at both ends ạ",
+        "": "",
     }
     for source, expected in cases.items():
         assert normalize(source) == normalize(expected) == expected
         with_edits = normalize_with_edits(source, retain_edit_text=True)
         assert with_edits.text == expected and with_edits.offset_units == "code-point"
-        if source != expected:
-            edit, = with_edits.edits
-            start, end = edit.output_span
-            assert expected[:start] + edit.original + expected[end:] == source
+        assert with_edits.profile == "nfc-v1"
+        _verify_alignment_and_edits(source, with_edits)
+
     assert normalize_with_edits("a\u0306\u0301").alignment == (((0, 3),),)
     assert normalize_with_edits("\u0344").alignment == (((0, 1),), ((0, 1),))
-    assert normalize_with_edits("👩a\u0301\u0323").alignment == (((0, 1),), ((1, 2), (3, 4)), ((2, 3),))
+    assert normalize_with_edits("👩a\u0301\u0323").alignment == (
+        ((0, 1),),
+        ((1, 2), (3, 4)),
+        ((2, 3),),
+    )
     assert normalize_with_edits("\u0315\u0300").alignment == (((1, 2),), ((0, 1),))
     assert normalize_with_edits("a\u0300").edits[0].original is None
-    for profile in ("tone-placement-v1", "teencode-v1", "strip-diacritics-v1", "accent-restoration"):
+    assert normalize_with_edits("a\u0301 at both ends a\u0323", retain_edit_text=True).edits == (
+        Edit((0, 2), (0, 1), "a\u0301", "á"),
+        Edit((16, 18), (15, 16), "a\u0323", "ạ"),
+    )
+
+    tone_cases = {
+        "hoà": "hòa",
+        "hoá": "hóa",
+        "thuỷ": "thủy",
+        "khoẻ": "khỏe",
+        "tuỳ": "tùy",
+        "huỷ": "hủy",
+        "thoả": "thỏa",
+        "xoá": "xóa",
+        "Hoà Bình": "Hòa Bình",
+        "HOÀ": "HÒA",
+        "hoa\u0300": "hòa",
+        "trư\u0300ơng": "trường",
+        "tíêng": "tiếng",
+        "trừơng": "trường",
+        "ngừơi": "người",
+        "đựơc": "được",
+        "múôn": "muốn",
+        "tùân": "tuần",
+        "hòang": "hoàng",
+        "tòan": "toàn",
+        "họăc": "hoặc",
+        "qúy": "quý",
+        "qúa": "quá",
+        "qủa": "quả",
+        "gìa": "già",
+        "gía": "giá",
+        "gì": "gì",
+        "gỉ": "gỉ",
+        "giếng": "giếng",
+        "giữa": "giữa",
+        "giàu": "giàu",
+        "qùyên": "quyền",
+        "túyêt": "tuyết",
+        "khủyu": "khuỷu",
+        "ngòai": "ngoài",
+        "xóay": "xoáy",
+        "thủơ": "thuở",
+        "hụê": "huệ",
+        "cưả": "cửa",
+        "lưả": "lửa",
+        "Tôi nhắn bạn qua app 🙂: hoà bình và sức khoẻ!": "Tôi nhắn bạn qua app 🙂: hòa bình và sức khỏe!",
+    }
+    for source, expected in tone_cases.items():
+        assert (
+            normalize(source, profile="tone-placement-v1")
+            == normalize(expected, profile="tone-placement-v1")
+            == expected
+        )
+        tp_edits = normalize_with_edits(
+            source, profile="tone-placement-v1", retain_edit_text=True
+        )
+        assert tp_edits.text == expected and tp_edits.profile == "tone-placement-v1"
+        _verify_alignment_and_edits(source, tp_edits)
+
+    assert normalize_with_edits("hoà", profile="tone-placement-v1").alignment == (
+        ((0, 1),),
+        ((1, 3),),
+        ((2, 3),),
+    )
+    assert normalize_with_edits("hoa\u0300", profile="tone-placement-v1").alignment == (
+        ((0, 1),),
+        ((1, 2), (3, 4)),
+        ((2, 3),),
+    )
+    assert normalize_with_edits(
+        "hoà bình và văn hoá", profile="tone-placement-v1", retain_edit_text=True
+    ).edits == (
+        Edit((1, 3), (1, 3), "oà", "òa"),
+        Edit((17, 19), (17, 19), "oá", "óa"),
+    )
+
+    for profile in ("teencode-v1", "strip-diacritics-v1", "accent-restoration"):
         for operation in (normalize, normalize_with_edits):
             try:
                 operation("hòa", profile=profile)
@@ -96,10 +225,17 @@ def curated_checks():
     assert passed.stdout == " \tắ\n".encode()
     aligned = subprocess.run([*cli, "--alignment"], input=b"a\xcc\x80", capture_output=True, check=True)
     assert json.loads(aligned.stdout)["alignment"] == [[[0, 2]]]
+    tp_cli = subprocess.run(
+        [*cli, "--profile", "tone-placement-v1"],
+        input="hoà bình\n".encode(),
+        capture_output=True,
+        check=True,
+    )
+    assert tp_cli.stdout == "hòa bình\n".encode()
     for invalid in (b"x\xffy", b"x\xed\xa0\x80", b"x\xc0\x80", b"x\xe2\x82"):
         rejected = subprocess.run(cli, input=invalid, capture_output=True, check=False)
         assert rejected.returncode == 2 and not rejected.stdout and b"byte 1" in rejected.stderr
-    return len(cases)
+    return len(cases) + len(tone_cases)
 
 
 def main():
@@ -108,10 +244,20 @@ def main():
     args = parser.parse_args()
     rows, comparisons = vector_checks(args.vectors)
     generated_checks()
-    print(json.dumps({"unicode": unicodedata.unidata_version, "vector_sha256": VECTOR_SHA256,
-                      "conformance_rows": rows, "nfc_assertions": comparisons,
-                      "generated_idempotence_and_oracle_cases": 10000, "seed": SEED,
-                      "curated_cases": curated_checks(), "invalid_utf8_cases": 4}))
+    print(
+        json.dumps(
+            {
+                "unicode": unicodedata.unidata_version,
+                "vector_sha256": VECTOR_SHA256,
+                "conformance_rows": rows,
+                "nfc_assertions": comparisons,
+                "generated_idempotence_and_oracle_cases": 10000,
+                "seed": SEED,
+                "curated_cases": curated_checks(),
+                "invalid_utf8_cases": 4,
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

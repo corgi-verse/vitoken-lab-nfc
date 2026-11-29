@@ -1,9 +1,16 @@
-"""Unicode NFC with half-open code-point source ranges."""
+"""Unicode NFC and Vietnamese tone-placement normalization with half-open code-point source ranges."""
 from dataclasses import dataclass
 
 from . import _native
 
 UNICODE_VERSION = _native.UNICODE_VERSION
+
+_PROFILES = {
+    "nfc": "nfc-v1",
+    "nfc-v1": "nfc-v1",
+    "tone-placement": "tone-placement-v1",
+    "tone-placement-v1": "tone-placement-v1",
+}
 
 
 @dataclass(frozen=True)
@@ -25,31 +32,74 @@ class NormalizationResult:
     offset_units: str = "code-point"
 
 
-def _check_profile(profile):
-    if profile != "nfc":
+def _resolve_profile(profile: str) -> str:
+    canonical = _PROFILES.get(profile)
+    if canonical is None:
         raise ValueError(f"unsupported normalization profile: {profile!r}")
+    return canonical
+
+
+def _compute_edits(
+    text: str,
+    normalized: str,
+    alignment: tuple[tuple[tuple[int, int], ...], ...],
+    retain_edit_text: bool,
+) -> tuple[Edit, ...]:
+    if normalized == text:
+        return ()
+    n, m = len(text), len(normalized)
+    if m == 0:
+        return (
+            Edit(
+                (0, n),
+                (0, 0),
+                text if retain_edit_text else None,
+                "" if retain_edit_text else None,
+            ),
+        )
+    suffix_min = [n] * (m + 1)
+    for j in range(m - 1, -1, -1):
+        suffix_min[j] = min(alignment[j][0][0], suffix_min[j + 1])
+
+    cuts = [(0, 0)]
+    prefix_max = 0
+    for j in range(m):
+        prefix_max = max(prefix_max, alignment[j][-1][1])
+        if prefix_max == suffix_min[j + 1]:
+            cuts.append((prefix_max, j + 1))
+
+    spans: list[tuple[int, int, int, int]] = []
+    for (in_a, out_a), (in_b, out_b) in zip(cuts, cuts[1:]):
+        if text[in_a:in_b] != normalized[out_a:out_b]:
+            if spans and spans[-1][1] == in_a and spans[-1][3] == out_a:
+                prev_in_a, _, prev_out_a, _ = spans[-1]
+                spans[-1] = (prev_in_a, in_b, prev_out_a, out_b)
+            else:
+                spans.append((in_a, in_b, out_a, out_b))
+
+    return tuple(
+        Edit(
+            (in_a, in_b),
+            (out_a, out_b),
+            text[in_a:in_b] if retain_edit_text else None,
+            normalized[out_a:out_b] if retain_edit_text else None,
+        )
+        for in_a, in_b, out_a, out_b in spans
+    )
 
 
 def normalize(text: str, *, profile: str = "nfc") -> str:
-    _check_profile(profile)
-    return _native.normalize(text)
+    canonical = _resolve_profile(profile)
+    return _native.normalize(text, canonical)
 
 
-def normalize_with_edits(text: str, *, profile: str = "nfc", retain_edit_text: bool = False) -> NormalizationResult:
-    _check_profile(profile)
-    normalized, spans = _native.normalize_aligned(text)
+def normalize_with_edits(
+    text: str, *, profile: str = "nfc", retain_edit_text: bool = False
+) -> NormalizationResult:
+    canonical = _resolve_profile(profile)
+    normalized, spans = _native.normalize_aligned(text, canonical)
     alignment = tuple(tuple(ranges) for ranges in spans)
     if normalized == text:
-        return NormalizationResult(normalized, "nfc-v1", False, (), (), alignment)
-    limit = min(len(text), len(normalized))
-    start = 0
-    while start < limit and text[start] == normalized[start]:
-        start += 1
-    suffix = 0
-    while suffix < limit - start and text[-suffix - 1] == normalized[-suffix - 1]:
-        suffix += 1
-    before_end, after_end = len(text) - suffix, len(normalized) - suffix
-    edit = Edit((start, before_end), (start, after_end),
-                text[start:before_end] if retain_edit_text else None,
-                normalized[start:after_end] if retain_edit_text else None)
-    return NormalizationResult(normalized, "nfc-v1", True, (), (edit,), alignment)
+        return NormalizationResult(normalized, canonical, False, (), (), alignment)
+    edits = _compute_edits(text, normalized, alignment, retain_edit_text)
+    return NormalizationResult(normalized, canonical, True, (), edits, alignment)

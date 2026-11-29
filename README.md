@@ -31,15 +31,22 @@ Chạy ví dụ **a** + dấu trăng + dấu sắc:
 
 Kết quả JSON có trường `text` là `ắ` và trường `alignment` là `[[[0, 3]]]`. Ký tự đầu ra tương ứng với ba điểm mã Unicode đầu vào tại đoạn từ vị trí 0 đến trước vị trí 3. Bỏ cờ `--alignment` để chỉ lấy văn bản. Lệnh đọc UTF-8 và báo vị trí byte lỗi nếu đầu vào không hợp lệ.
 
+Nếu muốn chuẩn hóa thêm vị trí dấu thanh trên âm tiết tiếng Việt (ví dụ đưa **hoà**, **khoẻ**, **thuỷ**, **trừơng**, **qúy** về **hòa**, **khỏe**, **thủy**, **trường**, **quý** sau bước NFC), dùng cấu hình tùy chọn `--profile tone-placement-v1`:
+
+```sh
+.venv/bin/python -c 'import sys; sys.stdout.write("hoà bình và sức khoẻ\n")' | .venv/bin/vi-toknorm --profile tone-placement-v1
+```
+
 ## Tự kiểm tra
 
-Tải bộ kiểm tra chính thức Unicode 15.0.0 nếu bạn đồng ý với điều khoản Unicode, rồi chạy kiểm tra tương thích và các trường hợp tiếng Việt. Tệp dữ liệu kiểm tra được tải riêng và trình kiểm tra xác minh SHA-256 của tệp. [Điều khoản Unicode](https://www.unicode.org/license.txt)
+Tải bộ kiểm tra chính thức Unicode 15.0.0 nếu bạn đồng ý với điều khoản Unicode, rồi chạy kiểm tra tương thích, ánh xạ vị trí và đo số lượng token tiếng Việt. Tệp dữ liệu kiểm tra được tải riêng và trình kiểm tra xác minh SHA-256 của tệp. [Điều khoản Unicode](https://www.unicode.org/license.txt)
 
 ```sh
 mkdir -p .cache
 curl -fsSL https://www.unicode.org/Public/15.0.0/ucd/NormalizationTest.txt -o .cache/NormalizationTest.txt
 curl -fsSL https://www.unicode.org/license.txt -o .cache/UNICODE-LICENSE.txt
 .venv/bin/python checks/verify.py .cache/NormalizationTest.txt
+.venv/bin/python checks/bench_tokens.py
 ```
 
 Kết quả kiểm tra dự kiến gồm 19.074 dòng dữ liệu Unicode, 95.370 phép so sánh NFC và 10.000 trường hợp sinh từ một hạt giống cố định.
