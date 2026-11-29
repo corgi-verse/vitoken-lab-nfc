@@ -1,0 +1,17 @@
+[build-system]
+requires = ["maturin==1.9.6"]
+build-backend = "maturin"
+
+[project]
+name = "vi-toknorm"
+version = "0.1.0"
+description = "Canonical NFC normalization and source alignment"
+requires-python = ">=3.12,<3.13"
+
+[project.scripts]
+vi-toknorm = "vi_toknorm.cli:main"
+
+[tool.maturin]
+python-source = "python"
+module-name = "vi_toknorm._native"
+features = ["python"]

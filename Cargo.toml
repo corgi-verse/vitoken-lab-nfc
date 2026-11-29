@@ -1,0 +1,20 @@
+[package]
+name = "vi-toknorm"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.90"
+
+[lib]
+name = "vi_toknorm"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+unicode-normalization = "=0.1.22"
+pyo3 = { version = "=0.26.0", optional = true, features = ["abi3-py312", "extension-module"] }
+
+[features]
+python = ["dep:pyo3"]
+
+[profile.release]
+strip = "debuginfo"
