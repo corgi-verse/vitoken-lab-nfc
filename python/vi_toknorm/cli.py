@@ -15,7 +15,7 @@ from . import (
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="vi-toknorm", description=__doc__)
-    parser.add_argument("--profile", default="nfc")
+    parser.add_argument("--profile", default="nfc", help="Default: nfc (preserve spelling). Choose tone-placement-v1 explicitly to move tone marks throughout the input.")
     parser.add_argument(
         "--alignment", action="store_true", help="Write JSON with source spans."
     )

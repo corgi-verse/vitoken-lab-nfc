@@ -1,6 +1,7 @@
 """Audit and patch Hugging Face `tokenizer.json` artifacts for Vietnamese NFC and tone-placement coverage."""
 import copy
 import json
+from itertools import product
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -97,6 +98,9 @@ _TONE_PLACEMENT_REPLACE_PAIRS: tuple[tuple[str, str], ...] = (
     ("uỷ", "ủy"),
     ("uỹ", "ũy"),
     ("uỵ", "ụy"),
+)
+
+_LEGACY_CODAS = (
     # Step 3a: Restore closed-coda oa/oe/uy (before c/ch, m, n/ng/nh, p, t) to second vowel
     ("òan", "oàn"),
     ("óan", "oán"),
@@ -126,6 +130,9 @@ _TONE_PLACEMENT_REPLACE_PAIRS: tuple[tuple[str, str], ...] = (
     ("ụyt", "uỵt"),
     ("úyc", "uýc"),
     ("ụyc", "uỵc"),
+)
+
+_ONSET_RESTORE = (
     # Step 3b: Restore qu- and gi- onset + nuclear vowel
     ("qùy", "quỳ"),
     ("qúy", "quý"),
@@ -162,10 +169,27 @@ _TONE_PLACEMENT_REPLACE_PAIRS: tuple[tuple[str, str], ...] = (
 
 def build_hf_tone_placement_normalizers() -> list[dict[str, Any]]:
     """Build the list of Hugging Face `Replace` normalizer dicts for `tone-placement-v1`."""
-    return [
-        {"type": "Replace", "pattern": {"String": src}, "content": dst}
-        for src, dst in _TONE_PLACEMENT_REPLACE_PAIRS
-    ]
+    # A case mask belongs to positions, even when the accent moves.
+    rules = {}
+    for src, dst in _TONE_PLACEMENT_REPLACE_PAIRS:
+        _add_case_forms(rules, src, dst)
+    for opened, closed in _OPEN_TO_CLOSED.items():
+        for coda in "cmnpt":
+            _add_case_forms(rules, opened + coda, closed + coda)
+    for src, dst in _ONSET_RESTORE:
+        _add_case_forms(rules, src.lower(), dst.lower())
+    return [{"type": "Replace", "pattern": {"String": src}, "content": dst}
+            for src, dst in rules.items()]
+
+
+_OPEN_TO_CLOSED = {dst: src for src, dst in _TONE_PLACEMENT_REPLACE_PAIRS
+                   if len(src) == 2 and src[0] in "ou" and dst[-1] in "aey"}
+
+
+def _add_case_forms(rules, src, dst):
+    for casing in product((str.lower, str.upper), repeat=len(src)):
+        key = "".join(case(char) for case, char in zip(casing, src))
+        rules[key] = "".join(case(char) for case, char in zip(casing, dst))
 
 
 def _gpt2_bytes_to_unicode() -> dict[int, str]:
@@ -338,14 +362,23 @@ def patch_tokenizer_json(
         existing_stages = []
 
     has_nfc = _normalizer_has_nfc(norm)
-    has_tp = _normalizer_has_tone_placement(norm)
+    # Upgrade only a complete block emitted by our previous compiler. Leave
+    # independent third-party Replace stages in their original order.
+    if want_tone:
+        legacy = [{"type": "Replace", "pattern": {"String": src}, "content": dst}
+                  for src, dst in (*_TONE_PLACEMENT_REPLACE_PAIRS, *_LEGACY_CODAS, *_ONSET_RESTORE)]
+        for i, stage in enumerate(existing_stages):
+            if stage == legacy[0] and existing_stages[i:i + len(legacy)] == legacy:
+                del existing_stages[i:i + len(legacy)]
+                break
 
     prefix_stages: list[dict[str, Any]] = []
     if not has_nfc:
         prefix_stages.append({"type": "NFC"})
 
-    if want_tone and not has_tp:
-        tp_rules = build_hf_tone_placement_normalizers()
+    tp_rules = build_hf_tone_placement_normalizers() if want_tone else []
+    if tp_rules and not any(stage == tp_rules[0] and existing_stages[i:i + len(tp_rules)] == tp_rules
+                            for i, stage in enumerate(existing_stages)):
         if has_nfc and existing_stages and existing_stages[0].get("type") in ("NFC", "NFKC"):
             existing_stages = [existing_stages[0], *tp_rules, *existing_stages[1:]]
         else:

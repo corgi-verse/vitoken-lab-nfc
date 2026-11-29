@@ -1,0 +1,192 @@
+[
+  {
+    "category": "canonical",
+    "input": "Cho mình đổi giờ nhận hàng được không?",
+    "target": "Cho mình đổi giờ nhận hàng được không?"
+  },
+  {
+    "category": "canonical",
+    "input": "Bến xe buýt gần nhất ở đâu?",
+    "target": "Bến xe buýt gần nhất ở đâu?"
+  },
+  {
+    "category": "canonical",
+    "input": "Mình cần một vé khứ hồi.",
+    "target": "Mình cần một vé khứ hồi."
+  },
+  {
+    "category": "canonical",
+    "input": "Tôi muốn đổi mật khẩu.",
+    "target": "Tôi muốn đổi mật khẩu."
+  },
+  {
+    "category": "canonical",
+    "input": "Máy báo lỗi kết nối.",
+    "target": "Máy báo lỗi kết nối."
+  },
+  {
+    "category": "canonical",
+    "input": "Đơn hàng của tôi đến chưa?",
+    "target": "Đơn hàng của tôi đến chưa?"
+  },
+  {
+    "category": "canonical",
+    "input": "Bạn có thể đọc chậm hơn được không?",
+    "target": "Bạn có thể đọc chậm hơn được không?"
+  },
+  {
+    "category": "canonical",
+    "input": "Gửi giúp mình địa chỉ mới nhé.",
+    "target": "Gửi giúp mình địa chỉ mới nhé."
+  },
+  {
+    "category": "canonical",
+    "input": "Quán còn mở cửa không ạ?",
+    "target": "Quán còn mở cửa không ạ?"
+  },
+  {
+    "category": "canonical",
+    "input": "Tôi muốn đặt lịch vào thứ sáu.",
+    "target": "Tôi muốn đặt lịch vào thứ sáu."
+  },
+  {
+    "category": "canonical",
+    "input": "Bạn giải thích lại bằng tiếng Việt nhé.",
+    "target": "Bạn giải thích lại bằng tiếng Việt nhé."
+  },
+  {
+    "category": "canonical",
+    "input": "Phí vận chuyển là bao nhiêu?",
+    "target": "Phí vận chuyển là bao nhiêu?"
+  },
+  {
+    "category": "decomposed",
+    "input": "Cho mình đổi giờ nhận hàng được không?",
+    "target": "Cho mình đổi giờ nhận hàng được không?"
+  },
+  {
+    "category": "decomposed",
+    "input": "Bến xe buýt gần nhất ở đâu?",
+    "target": "Bến xe buýt gần nhất ở đâu?"
+  },
+  {
+    "category": "decomposed",
+    "input": "Mình cần một vé khứ hồi.",
+    "target": "Mình cần một vé khứ hồi."
+  },
+  {
+    "category": "decomposed",
+    "input": "Tôi muốn đổi mật khẩu.",
+    "target": "Tôi muốn đổi mật khẩu."
+  },
+  {
+    "category": "decomposed",
+    "input": "Máy báo lỗi kết nối.",
+    "target": "Máy báo lỗi kết nối."
+  },
+  {
+    "category": "decomposed",
+    "input": "Đơn hàng của tôi đến chưa?",
+    "target": "Đơn hàng của tôi đến chưa?"
+  },
+  {
+    "category": "decomposed",
+    "input": "Bạn có thể đọc chậm hơn được không?",
+    "target": "Bạn có thể đọc chậm hơn được không?"
+  },
+  {
+    "category": "decomposed",
+    "input": "Gửi giúp mình địa chỉ mới nhé.",
+    "target": "Gửi giúp mình địa chỉ mới nhé."
+  },
+  {
+    "category": "decomposed",
+    "input": "Quán còn mở cửa không ạ?",
+    "target": "Quán còn mở cửa không ạ?"
+  },
+  {
+    "category": "decomposed",
+    "input": "Tôi muốn đặt lịch vào thứ sáu.",
+    "target": "Tôi muốn đặt lịch vào thứ sáu."
+  },
+  {
+    "category": "decomposed",
+    "input": "Bạn giải thích lại bằng tiếng Việt nhé.",
+    "target": "Bạn giải thích lại bằng tiếng Việt nhé."
+  },
+  {
+    "category": "decomposed",
+    "input": "Phí vận chuyển là bao nhiêu?",
+    "target": "Phí vận chuyển là bao nhiêu?"
+  },
+  {
+    "category": "spelling",
+    "input": "Cho tôi huỷ lịch hẹn.",
+    "target": "Cho tôi hủy lịch hẹn."
+  },
+  {
+    "category": "spelling",
+    "input": "Tôi muốn mua bảo hiểm sức khoẻ.",
+    "target": "Tôi muốn mua bảo hiểm sức khỏe."
+  },
+  {
+    "category": "spelling",
+    "input": "Chọn màu tuỳ thích.",
+    "target": "Chọn màu tùy thích."
+  },
+  {
+    "category": "spelling",
+    "input": "Máy điều hoà kêu to.",
+    "target": "Máy điều hòa kêu to."
+  },
+  {
+    "category": "spelling",
+    "input": "Làm sao để xoá ảnh?",
+    "target": "Làm sao để xóa ảnh?"
+  },
+  {
+    "category": "spelling",
+    "input": "KIỂM TRA SỨC KHOẺ",
+    "target": "KIỂM TRA SỨC KHỎE"
+  },
+  {
+    "category": "verbatim",
+    "input": "Chép nguyên văn tên trên vé: Nguyễn Thu Hoà.",
+    "target": "Chép nguyên văn tên trên vé: Nguyễn Thu Hoà."
+  },
+  {
+    "category": "verbatim",
+    "input": "Mã đơn là X-hoà-23.",
+    "target": "Mã đơn là X-hoà-23."
+  },
+  {
+    "category": "verbatim",
+    "input": "Đường dẫn là https://example.org/hoà?q=thuỷ",
+    "target": "Đường dẫn là https://example.org/hoà?q=thuỷ"
+  },
+  {
+    "category": "verbatim",
+    "input": "Tệp cần mở: sức_khoẻ.csv",
+    "target": "Tệp cần mở: sức_khoẻ.csv"
+  },
+  {
+    "category": "verbatim",
+    "input": "Giữ nguyên chuỗi JSON: {\"nhãn\":\"tuỳ\"}",
+    "target": "Giữ nguyên chuỗi JSON: {\"nhãn\":\"tuỳ\"}"
+  },
+  {
+    "category": "verbatim",
+    "input": "Tài khoản của tôi là @thuỷ_27.",
+    "target": "Tài khoản của tôi là @thuỷ_27."
+  },
+  {
+    "category": "verbatim",
+    "input": "Chép đúng chữ: “xoá”.",
+    "target": "Chép đúng chữ: “xoá”."
+  },
+  {
+    "category": "verbatim",
+    "input": "Biến trong mã là gia_hoà.",
+    "target": "Biến trong mã là gia_hoà."
+  }
+]

@@ -1,0 +1,10 @@
+{
+  "vinai/PhoGPT-4B": {
+    "revision": "e5dd0ad1a5eed58e077c1b799f1d54790b40a507",
+    "sha256": "e5d0981153b0fa9014832a2395bd81f4c6036e9df9ce64ee79241e53e2326130"
+  },
+  "Qwen/Qwen2.5-7B": {
+    "revision": "d149729398750b98c0af14eb82c78cfe92750796",
+    "sha256": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"
+  }
+}
