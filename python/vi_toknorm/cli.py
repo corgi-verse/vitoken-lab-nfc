@@ -48,9 +48,15 @@ def main(argv=None):
         return 0
 
     if args.patch_hf_tokenizer is not None:
-        patched = patch_tokenizer_json(
-            args.patch_hf_tokenizer, output_path=args.output
-        )
+        try:
+            patched = patch_tokenizer_json(
+                args.patch_hf_tokenizer,
+                output_path=args.output,
+                profile=args.profile,
+            )
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 2
         if args.output is None:
             sys.stdout.buffer.write(
                 (json.dumps(patched, ensure_ascii=False) + "\n").encode("utf-8")

@@ -16,6 +16,157 @@ TONE_PLACEMENT_PROBE_PAIRS: tuple[tuple[str, str], ...] = (
     ("xóa", "xoá"),
 )
 
+# Standalone Hugging Face normalizer replacement cascade for `tone-placement-v1`:
+# 1. Context-free modified vowel clusters & triphthongs
+# 2. Open-syllable oa/oe/uy shift to first vowel
+# 3. Closed-coda (c, m, n/ng/nh, p, t) and qu-/gi- onset restoration to second vowel
+_TONE_PLACEMENT_REPLACE_PAIRS: tuple[tuple[str, str], ...] = (
+    # Modified vowel clusters (ươ, iê, yê, uô, uâ, oă, uê, uơ, ưa, uyê)
+    ("ừơ", "ườ"),
+    ("ứơ", "ướ"),
+    ("ửơ", "ưở"),
+    ("ữơ", "ưỡ"),
+    ("ựơ", "ượ"),
+    ("ìê", "iề"),
+    ("íê", "iế"),
+    ("ỉê", "iể"),
+    ("ĩê", "iễ"),
+    ("ịê", "iệ"),
+    ("ỳê", "yề"),
+    ("ýê", "yế"),
+    ("ỷê", "yể"),
+    ("ỹê", "yễ"),
+    ("ỵê", "yệ"),
+    ("ùô", "uồ"),
+    ("úô", "uố"),
+    ("ủô", "uổ"),
+    ("ũô", "uỗ"),
+    ("ụô", "uộ"),
+    ("ùâ", "uầ"),
+    ("úâ", "uấ"),
+    ("ủâ", "uẩ"),
+    ("ũâ", "uẫ"),
+    ("ụâ", "uậ"),
+    ("òă", "oằ"),
+    ("óă", "oắ"),
+    ("ỏă", "oẳ"),
+    ("õă", "oẵ"),
+    ("ọă", "oặ"),
+    ("ùê", "uề"),
+    ("úê", "uế"),
+    ("ủê", "uể"),
+    ("ũê", "uễ"),
+    ("ụê", "uệ"),
+    ("ùơ", "uờ"),
+    ("úơ", "uớ"),
+    ("ủơ", "uở"),
+    ("ũơ", "uỡ"),
+    ("ụơ", "uợ"),
+    ("ưà", "ừa"),
+    ("ưá", "ứa"),
+    ("ưả", "ửa"),
+    ("ưã", "ữa"),
+    ("ưạ", "ựa"),
+    ("ùyê", "uyề"),
+    ("úyê", "uyế"),
+    ("ủyê", "uyể"),
+    ("ũyê", "uyễ"),
+    ("ụyê", "uyệ"),
+    ("ủyu", "uỷu"),
+    ("òai", "oài"),
+    ("óai", "oái"),
+    ("ỏai", "oải"),
+    ("õai", "oãi"),
+    ("ọai", "oại"),
+    ("òay", "oày"),
+    ("óay", "oáy"),
+    ("ỏay", "oảy"),
+    # Step 2: Shift oa/oe/uy tone to first vowel (open-syllable default)
+    ("oà", "òa"),
+    ("oá", "óa"),
+    ("oả", "ỏa"),
+    ("oã", "õa"),
+    ("oạ", "ọa"),
+    ("oè", "òe"),
+    ("oé", "óe"),
+    ("oẻ", "ỏe"),
+    ("oẽ", "õe"),
+    ("oẹ", "ọe"),
+    ("uỳ", "ùy"),
+    ("uý", "úy"),
+    ("uỷ", "ủy"),
+    ("uỹ", "ũy"),
+    ("uỵ", "ụy"),
+    # Step 3a: Restore closed-coda oa/oe/uy (before c/ch, m, n/ng/nh, p, t) to second vowel
+    ("òan", "oàn"),
+    ("óan", "oán"),
+    ("ỏan", "oản"),
+    ("õan", "oãn"),
+    ("ọan", "oạn"),
+    ("òat", "oạt"),
+    ("óat", "oát"),
+    ("òac", "oạc"),
+    ("óac", "oác"),
+    ("òam", "oàm"),
+    ("óam", "oám"),
+    ("òap", "oạp"),
+    ("óap", "oáp"),
+    ("òen", "oèn"),
+    ("óen", "oén"),
+    ("ỏen", "oẻn"),
+    ("òet", "oẹt"),
+    ("óet", "oét"),
+    ("ùyn", "uỳn"),
+    ("úyn", "uýn"),
+    ("ủyn", "uỷn"),
+    ("ũyn", "uỹn"),
+    ("ụyn", "uỵn"),
+    ("ùyt", "uýt"),
+    ("úyt", "uýt"),
+    ("ụyt", "uỵt"),
+    ("úyc", "uýc"),
+    ("ụyc", "uỵc"),
+    # Step 3b: Restore qu- and gi- onset + nuclear vowel
+    ("qùy", "quỳ"),
+    ("qúy", "quý"),
+    ("qủy", "quỷ"),
+    ("qũy", "quỹ"),
+    ("qụy", "quỵ"),
+    ("Qùy", "Quỳ"),
+    ("Qúy", "Quý"),
+    ("Qủy", "Quỷ"),
+    ("Qũy", "Quỹ"),
+    ("Qụy", "Quỵ"),
+    ("qùa", "quà"),
+    ("qúa", "quá"),
+    ("qủa", "quả"),
+    ("qũa", "quã"),
+    ("qụa", "quạ"),
+    ("Qùa", "Quà"),
+    ("Qúa", "Quá"),
+    ("Qủa", "Quả"),
+    ("Qũa", "Quã"),
+    ("Qụa", "Quạ"),
+    ("gìa", "già"),
+    ("gía", "giá"),
+    ("gỉa", "giả"),
+    ("gĩa", "giã"),
+    ("gịa", "giạ"),
+    ("Gìa", "Già"),
+    ("Gía", "Giá"),
+    ("Gỉa", "Giả"),
+    ("Gĩa", "Giã"),
+    ("Gịa", "Giạ"),
+)
+
+
+def build_hf_tone_placement_normalizers() -> list[dict[str, Any]]:
+    """Build the list of Hugging Face `Replace` normalizer dicts for `tone-placement-v1`."""
+    return [
+        {"type": "Replace", "pattern": {"String": src}, "content": dst}
+        for src, dst in _TONE_PLACEMENT_REPLACE_PAIRS
+    ]
+
 
 def _gpt2_bytes_to_unicode() -> dict[int, str]:
     bs = (
@@ -47,6 +198,7 @@ class TokenizerAudit:
     model_type: str
     vocab_size: int
     has_nfc: bool
+    has_tone_placement: bool
     normalizer_type: str
     traditional_tone_vocab_hits: int
     new_style_tone_vocab_hits: int
@@ -66,6 +218,19 @@ def _normalizer_has_nfc(norm: dict[str, Any] | None) -> bool:
     return False
 
 
+def _normalizer_has_tone_placement(norm: dict[str, Any] | None) -> bool:
+    if not isinstance(norm, dict) or norm.get("type") != "Sequence":
+        return False
+    subs = norm.get("normalizers") or []
+    return any(
+        isinstance(s, dict)
+        and s.get("type") == "Replace"
+        and s.get("pattern") == {"String": "oà"}
+        and s.get("content") == "òa"
+        for s in subs
+    )
+
+
 def _normalizer_summary(norm: dict[str, Any] | None) -> str:
     if norm is None:
         return "None"
@@ -78,6 +243,8 @@ def _normalizer_summary(norm: dict[str, Any] | None) -> str:
             for s in norm.get("normalizers", [])
             if isinstance(s, dict)
         ]
+        if len(subs) > 4:
+            return f"Sequence[{', '.join(subs[:2])}, ...+{len(subs) - 2}]"
         return f"Sequence[{', '.join(subs)}]"
     return ntype
 
@@ -136,6 +303,7 @@ def audit_tokenizer_json(
         model_type=model_type,
         vocab_size=len(vocab_set),
         has_nfc=_normalizer_has_nfc(norm),
+        has_tone_placement=_normalizer_has_tone_placement(norm),
         normalizer_type=_normalizer_summary(norm),
         traditional_tone_vocab_hits=trad_hits,
         new_style_tone_vocab_hits=new_hits,
@@ -145,31 +313,51 @@ def audit_tokenizer_json(
 def patch_tokenizer_json(
     source: dict[str, Any] | str | Path,
     output_path: str | Path | None = None,
+    *,
+    profile: str = "nfc-v1",
 ) -> dict[str, Any]:
-    """Ensure a Hugging Face `tokenizer.json` enforces Unicode NFC at the start of its normalizer pipeline."""
+    """Ensure a Hugging Face `tokenizer.json` enforces Unicode NFC (and optionally `tone-placement-v1`)."""
+    if profile not in ("nfc", "nfc-v1", "tone-placement", "tone-placement-v1"):
+        raise ValueError(f"unsupported HF patch profile: {profile!r}")
+    want_tone = profile in ("tone-placement", "tone-placement-v1")
+
     data, _ = _load_json(source)
     patched = copy.deepcopy(data)
     norm = patched.get("normalizer")
-    if _normalizer_has_nfc(norm):
-        pass
-    elif norm is None:
-        patched["normalizer"] = {"type": "NFC"}
+
+    # Extract existing non-empty normalizer stages
+    if norm is None:
+        existing_stages: list[dict[str, Any]] = []
     elif isinstance(norm, dict) and norm.get("type") == "Sequence":
-        sub_list = list(norm.get("normalizers") or [])
-        if not sub_list:
-            patched["normalizer"] = {"type": "NFC"}
-        else:
-            patched["normalizer"] = {
-                "type": "Sequence",
-                "normalizers": [{"type": "NFC"}, *sub_list],
-            }
+        existing_stages = [
+            s for s in (norm.get("normalizers") or []) if isinstance(s, dict)
+        ]
     elif isinstance(norm, dict):
-        patched["normalizer"] = {
-            "type": "Sequence",
-            "normalizers": [{"type": "NFC"}, norm],
-        }
+        existing_stages = [norm]
     else:
+        existing_stages = []
+
+    has_nfc = _normalizer_has_nfc(norm)
+    has_tp = _normalizer_has_tone_placement(norm)
+
+    prefix_stages: list[dict[str, Any]] = []
+    if not has_nfc:
+        prefix_stages.append({"type": "NFC"})
+
+    if want_tone and not has_tp:
+        tp_rules = build_hf_tone_placement_normalizers()
+        if has_nfc and existing_stages and existing_stages[0].get("type") in ("NFC", "NFKC"):
+            existing_stages = [existing_stages[0], *tp_rules, *existing_stages[1:]]
+        else:
+            prefix_stages.extend(tp_rules)
+
+    all_stages = [*prefix_stages, *existing_stages]
+    if not all_stages:
         patched["normalizer"] = {"type": "NFC"}
+    elif len(all_stages) == 1:
+        patched["normalizer"] = all_stages[0]
+    else:
+        patched["normalizer"] = {"type": "Sequence", "normalizers": all_stages}
 
     if output_path is not None:
         out = Path(output_path)

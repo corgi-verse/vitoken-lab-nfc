@@ -1,5 +1,6 @@
 //! Canonical normalization using Unicode 15.0.0 with input code-point provenance,
-//! plus opt-in Vietnamese syllable tone-mark placement (`tone-placement-v1`).
+//! plus opt-in Vietnamese syllable tone-mark placement (`tone-placement-v1`),
+//! diacritic stripping (`strip-diacritics-v1`), and chat shorthand normalization (`teencode-v1`).
 use std::{borrow::Cow, ops::Range};
 
 use unicode_normalization::{
@@ -19,6 +20,10 @@ pub enum Profile {
     Nfc,
     /// Unicode 15.0.0 NFC followed by canonical Vietnamese syllable tone placement (`tone-placement-v1`).
     TonePlacementV1,
+    /// Unicode 15.0.0 NFC followed by Vietnamese diacritic folding to ASCII base letters (`strip-diacritics-v1`).
+    StripDiacriticsV1,
+    /// Unicode 15.0.0 NFC + canonical tone placement + unambiguous Vietnamese chat shorthand expansion (`teencode-v1`).
+    TeencodeV1,
 }
 
 impl Profile {
@@ -26,6 +31,8 @@ impl Profile {
         match name {
             "nfc" | "nfc-v1" => Some(Self::Nfc),
             "tone-placement" | "tone-placement-v1" => Some(Self::TonePlacementV1),
+            "strip-diacritics" | "strip-diacritics-v1" => Some(Self::StripDiacriticsV1),
+            "teencode" | "teencode-v1" => Some(Self::TeencodeV1),
             _ => None,
         }
     }
@@ -34,6 +41,8 @@ impl Profile {
         match self {
             Self::Nfc => "nfc-v1",
             Self::TonePlacementV1 => "tone-placement-v1",
+            Self::StripDiacriticsV1 => "strip-diacritics-v1",
+            Self::TeencodeV1 => "teencode-v1",
         }
     }
 }
@@ -46,13 +55,29 @@ pub fn normalize(text: &str) -> Cow<'_, str> {
 }
 
 pub fn normalize_with_profile(text: &str, profile: Profile) -> Cow<'_, str> {
-    let nfc = normalize(text);
     match profile {
-        Profile::Nfc => nfc,
-        Profile::TonePlacementV1 => match apply_tone_placement(&nfc) {
-            Some(shifted) => Cow::Owned(shifted),
-            None => nfc,
-        },
+        Profile::Nfc => normalize(text),
+        Profile::TonePlacementV1 => {
+            let nfc = normalize(text);
+            match apply_tone_placement(&nfc) {
+                Some(shifted) => Cow::Owned(shifted),
+                None => nfc,
+            }
+        }
+        Profile::StripDiacriticsV1 => {
+            let nfc = normalize(text);
+            match apply_strip_diacritics(&nfc) {
+                Some(stripped) => Cow::Owned(stripped),
+                None => nfc,
+            }
+        }
+        Profile::TeencodeV1 => {
+            let tp = normalize_with_profile(text, Profile::TonePlacementV1);
+            match apply_teencode(&tp) {
+                Some(expanded) => Cow::Owned(expanded),
+                None => tp,
+            }
+        }
     }
 }
 
@@ -85,6 +110,16 @@ fn indices_to_ranges(mut indices: Vec<usize>) -> Vec<Range<usize>> {
     ranges
 }
 
+fn merge_range_slices(slices: &[Vec<Range<usize>>]) -> Vec<Range<usize>> {
+    let mut indices = Vec::new();
+    for ranges in slices {
+        for r in ranges {
+            indices.extend(r.clone());
+        }
+    }
+    indices_to_ranges(indices)
+}
+
 pub fn normalize_aligned(text: &str) -> (Cow<'_, str>, Alignment) {
     let normalized = normalize(text);
     if normalized == text {
@@ -107,6 +142,8 @@ pub fn normalize_aligned_with_profile(text: &str, profile: Profile) -> (Cow<'_, 
     match profile {
         Profile::Nfc => normalize_aligned(text),
         Profile::TonePlacementV1 => normalize_aligned_tone_placement(text),
+        Profile::StripDiacriticsV1 => normalize_aligned_strip_diacritics(text),
+        Profile::TeencodeV1 => normalize_aligned_teencode(text),
     }
 }
 
@@ -162,6 +199,40 @@ const fn row_lower_base(row_idx: usize) -> char {
     VI_VOWEL_TABLE[row_idx & !1][0]
 }
 
+const fn row_ascii_base(row_idx: usize) -> char {
+    match row_idx {
+        0 | 2 | 4 => 'a',
+        1 | 3 | 5 => 'A',
+        6 | 8 => 'e',
+        7 | 9 => 'E',
+        10 => 'i',
+        11 => 'I',
+        12 | 14 | 16 => 'o',
+        13 | 15 | 17 => 'O',
+        18 | 20 => 'u',
+        19 | 21 => 'U',
+        22 => 'y',
+        23 => 'Y',
+        _ => 'a',
+    }
+}
+
+fn strip_vi_scalar(c: char) -> Option<char> {
+    if c == 'đ' {
+        return Some('d');
+    }
+    if c == 'Đ' {
+        return Some('D');
+    }
+    let (row_idx, tone_idx) = decompose_vi_vowel(c)?;
+    let ascii = row_ascii_base(row_idx);
+    if ascii != c || tone_idx != 0 {
+        Some(ascii)
+    } else {
+        None
+    }
+}
+
 fn lower_vi_consonant(c: char) -> Option<char> {
     match c {
         'b' | 'c' | 'd' | 'g' | 'h' | 'k' | 'l' | 'm' | 'n' | 'p' | 'q' | 'r' | 's' | 't'
@@ -191,7 +262,6 @@ fn is_valid_coda(coda: &[char]) -> bool {
 fn canonical_nucleus_tone_offset(nucleus: &[char], has_coda: bool) -> Option<usize> {
     match (nucleus, has_coda) {
         ([_], _) => Some(0),
-        // Open 2-vowel nuclei with tone on the first vowel (traditional canonical standard)
         (
             ['a', 'i']
             | ['a', 'o']
@@ -216,7 +286,6 @@ fn canonical_nucleus_tone_offset(nucleus: &[char], has_coda: bool) -> Option<usi
             | ['ư', 'u'],
             false,
         ) => Some(0),
-        // Open 2-vowel nuclei with a second modified vowel
         (
             ['u', 'ê']
             | ['u', 'ơ']
@@ -228,7 +297,6 @@ fn canonical_nucleus_tone_offset(nucleus: &[char], has_coda: bool) -> Option<usi
             | ['o', 'ă'],
             false,
         ) => Some(1),
-        // Closed 2-vowel nuclei (coda present): tone on the second vowel
         (
             ['i', 'ê']
             | ['y', 'ê']
@@ -244,7 +312,6 @@ fn canonical_nucleus_tone_offset(nucleus: &[char], has_coda: bool) -> Option<usi
             | ['o', 'o'],
             true,
         ) => Some(1),
-        // Open 3-vowel nuclei (triphthongs): tone on the middle vowel
         (
             ['i', 'ê', 'u']
             | ['y', 'ê', 'u']
@@ -259,7 +326,6 @@ fn canonical_nucleus_tone_offset(nucleus: &[char], has_coda: bool) -> Option<usi
             | ['u', 'y', 'u'],
             false,
         ) => Some(1),
-        // Closed 3-vowel nucleus (`uyê` + coda, e.g., `tuyết`, `nguyễn`, `chuyện`): tone on the 3rd vowel (`ê`)
         (['u', 'y', 'ê'], true) => Some(2),
         _ => None,
     }
@@ -298,7 +364,6 @@ fn find_tone_shift(word: &[char]) -> Option<(usize, usize, char, char)> {
         return None;
     }
 
-    // Parse onset length
     let onset_len = if n >= 3 && lower_bases[0..3] == ['n', 'g', 'h'] {
         3
     } else if n >= 2 && (lower_bases[0..2] == ['q', 'u'] || lower_bases[0..2] == ['g', 'i']) {
@@ -340,7 +405,6 @@ fn find_tone_shift(word: &[char]) -> Option<(usize, usize, char, char)> {
     if nuc_len == 0 || nuc_len > 3 {
         return None;
     }
-    // Any remaining characters must be non-vowel consonants forming a valid Vietnamese coda
     for i in v_end..n {
         if vowel_rows[i].is_some() {
             return None;
@@ -351,7 +415,6 @@ fn find_tone_shift(word: &[char]) -> Option<(usize, usize, char, char)> {
         return None;
     }
 
-    // Tone must sit either inside the vowel nucleus or on the `u`/`i` of a `qu-`/`gi-` onset
     if src_pos < v_start.saturating_sub(1) || src_pos >= v_end {
         return None;
     }
@@ -479,6 +542,194 @@ fn normalize_aligned_tone_placement(text: &str) -> (Cow<'_, str>, Alignment) {
     (out_cow, alignment)
 }
 
+// --- Vietnamese diacritic stripping engine (`strip-diacritics-v1`) ---
+
+fn apply_strip_diacritics(nfc_text: &str) -> Option<String> {
+    let mut chars: Vec<char> = nfc_text.chars().collect();
+    let n = chars.len();
+    let mut changed = false;
+    for i in 0..n {
+        // Skip stripping a base character if followed by an uncomposed combining mark
+        // so that arbitrary stacked Unicode combining sequences stay idempotent under NFC.
+        if i + 1 < n && canonical_combining_class(chars[i + 1]) != 0 {
+            continue;
+        }
+        if let Some(ascii) = strip_vi_scalar(chars[i]) {
+            chars[i] = ascii;
+            changed = true;
+        }
+    }
+    if changed {
+        Some(chars.into_iter().collect())
+    } else {
+        None
+    }
+}
+
+fn normalize_aligned_strip_diacritics(text: &str) -> (Cow<'_, str>, Alignment) {
+    let (nfc_cow, alignment) = normalize_aligned(text);
+    match apply_strip_diacritics(&nfc_cow) {
+        Some(stripped) => (Cow::Owned(stripped), alignment),
+        None => (nfc_cow, alignment),
+    }
+}
+
+// --- Vietnamese chat shorthand / teencode engine (`teencode-v1`) ---
+
+fn lookup_teencode_lower(word_lower: &str) -> Option<&'static str> {
+    match word_lower {
+        "ko" | "k" | "hok" | "khum" | "hem" => Some("không"),
+        "đc" | "dc" => Some("được"),
+        "vs" => Some("với"),
+        "trc" => Some("trước"),
+        "ng" => Some("người"),
+        "ngta" => Some("người ta"),
+        "mk" | "mik" => Some("mình"),
+        "bn" => Some("bạn"),
+        "mn" | "mng" => Some("mọi người"),
+        "ntn" => Some("như thế nào"),
+        "bh" | "bgio" => Some("bây giờ"),
+        "cx" => Some("cũng"),
+        "r" | "rùi" => Some("rồi"),
+        "j" | "zì" => Some("gì"),
+        "đag" | "dag" => Some("đang"),
+        "bt" | "bít" => Some("biết"),
+        "ib" => Some("nhắn tin"),
+        "sp" => Some("sản phẩm"),
+        "nv" => Some("nhân viên"),
+        "tp" => Some("thành phố"),
+        "tphcm" => Some("thành phố Hồ Chí Minh"),
+        "hn" => Some("Hà Nội"),
+        "vn" => Some("Việt Nam"),
+        "lun" => Some("luôn"),
+        "iu" => Some("yêu"),
+        "uk" | "ukm" => Some("ừ"),
+        "ik" => Some("đi"),
+        "z" | "zậy" => Some("vậy"),
+        "e" => Some("em"),
+        _ => None,
+    }
+}
+
+fn is_url_or_id_boundary_before(chars: &[char], start: usize) -> bool {
+    if start == 0 {
+        return false;
+    }
+    matches!(
+        chars[start - 1],
+        '/' | ':' | '.' | '@' | '_' | '-' | '#' | '?' | '=' | '&' | '+' | '~'
+    )
+}
+
+fn is_url_or_id_boundary_after(chars: &[char], end: usize) -> bool {
+    let n = chars.len();
+    if end >= n {
+        return false;
+    }
+    match chars[end] {
+        '/' | ':' | '@' | '_' | '-' | '=' | '&' => true,
+        '.' => end + 1 < n && (chars[end + 1].is_alphanumeric() || is_word_char(chars[end + 1])),
+        _ => false,
+    }
+}
+
+fn expand_teencode_token(word: &[char]) -> Option<Vec<char>> {
+    if word.is_empty() || word.len() > 6 {
+        return None;
+    }
+    if word.iter().any(|&c| canonical_combining_class(c) != 0) {
+        return None;
+    }
+    let lower: String = word.iter().flat_map(|c| c.to_lowercase()).collect();
+    let replacement = lookup_teencode_lower(&lower)?;
+    let mut rep_chars: Vec<char> = replacement.chars().collect();
+    if word[0].is_uppercase() {
+        if let Some(first) = rep_chars.first_mut() {
+            if let Some(up) = first.to_uppercase().next() {
+                *first = up;
+            }
+        }
+    }
+    Some(rep_chars)
+}
+
+fn apply_teencode(tp_text: &str) -> Option<String> {
+    let chars: Vec<char> = tp_text.chars().collect();
+    let n = chars.len();
+    let mut out: Vec<char> = Vec::with_capacity(n);
+    let mut changed = false;
+    let mut i = 0;
+    while i < n {
+        if !is_word_char(chars[i]) {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && is_word_char(chars[i]) {
+            i += 1;
+        }
+        if !is_url_or_id_boundary_before(&chars, start)
+            && !is_url_or_id_boundary_after(&chars, i)
+        {
+            if let Some(rep) = expand_teencode_token(&chars[start..i]) {
+                out.extend(rep);
+                changed = true;
+                continue;
+            }
+        }
+        out.extend_from_slice(&chars[start..i]);
+    }
+    if changed {
+        Some(out.into_iter().collect())
+    } else {
+        None
+    }
+}
+
+fn normalize_aligned_teencode(text: &str) -> (Cow<'_, str>, Alignment) {
+    let (tp_cow, tp_align) = normalize_aligned_tone_placement(text);
+    let chars: Vec<char> = tp_cow.chars().collect();
+    let n = chars.len();
+    let mut out_chars: Vec<char> = Vec::with_capacity(n);
+    let mut out_align: Alignment = Vec::with_capacity(n);
+    let mut changed = false;
+    let mut i = 0;
+    while i < n {
+        if !is_word_char(chars[i]) {
+            out_chars.push(chars[i]);
+            out_align.push(tp_align[i].clone());
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && is_word_char(chars[i]) {
+            i += 1;
+        }
+        if !is_url_or_id_boundary_before(&chars, start)
+            && !is_url_or_id_boundary_after(&chars, i)
+        {
+            if let Some(rep) = expand_teencode_token(&chars[start..i]) {
+                let merged_span = merge_range_slices(&tp_align[start..i]);
+                for ch in rep {
+                    out_chars.push(ch);
+                    out_align.push(merged_span.clone());
+                }
+                changed = true;
+                continue;
+            }
+        }
+        for idx in start..i {
+            out_chars.push(chars[idx]);
+            out_align.push(tp_align[idx].clone());
+        }
+    }
+    if !changed {
+        return (tp_cow, tp_align);
+    }
+    (Cow::Owned(out_chars.into_iter().collect()), out_align)
+}
+
 #[cfg(feature = "python")]
 mod python {
     use pyo3::{exceptions::PyValueError, prelude::*};
@@ -591,6 +842,40 @@ mod tests {
                 Profile::TonePlacementV1
             ),
             "hòa bình, văn hóa, sức khỏe, phong thủy, quý khách, trường học"
+        );
+    }
+
+    #[test]
+    fn supports_strip_diacritics_and_teencode_profiles() {
+        assert_eq!(
+            normalize_aligned_with_profile("Đa\u{0306}\u{0301}k Lă\u{0301}k", Profile::StripDiacriticsV1),
+            (
+                "Dak Lak".into(),
+                vec![
+                    vec![0..1],
+                    vec![1..4],
+                    vec![4..5],
+                    vec![5..6],
+                    vec![6..7],
+                    vec![7..9],
+                    vec![9..10],
+                ]
+            )
+        );
+        assert_eq!(
+            normalize_with_profile("ok, mai e qua nha, ko đc trễ!", Profile::TeencodeV1),
+            "ok, mai em qua nha, không được trễ!"
+        );
+        assert_eq!(
+            normalize_aligned_with_profile("ko", Profile::TeencodeV1),
+            (
+                "không".into(),
+                vec![vec![0..2], vec![0..2], vec![0..2], vec![0..2], vec![0..2]]
+            )
+        );
+        assert_eq!(
+            normalize_with_profile("https://ko.example.vn/dc?k=1", Profile::TeencodeV1),
+            "https://ko.example.vn/dc?k=1"
         );
     }
 }

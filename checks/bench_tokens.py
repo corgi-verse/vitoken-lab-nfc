@@ -61,6 +61,14 @@ _MIXED_REAL_WORLD_SENTENCES = (
     + ") và các từ viết kiểu mới như hoà bình, tuỳ chọn.",
 )
 
+# Vietnamese social/chat teencode & shorthand sentences
+_TEENCODE_SOCIAL_SENTENCES = (
+    "ok, mai e qua nha, ko đc trễ buổi họp vs mn ở vp đâu nhé!",
+    "Mn cho mk hỏi bài tóan này giải ntn z, mk đag cần gấp trc bh!",
+    "Sp này dùng tốt ko bn, bên shop có hỗ trợ giao hàng ở tphcm và hn ko?",
+    "Ng dùng ở vn bh cx quan tâm sức khoẻ và văn hoá khi làm việc từ xa r.",
+)
+
 _COMBINING_TONES = {"\u0300", "\u0309", "\u0303", "\u0301", "\u0323"}
 _WORD_RE = re.compile(r"[^\W\d_](?:[^\W\d_]|[\u0300-\u036f])*", re.UNICODE)
 
@@ -86,6 +94,7 @@ def build_datasets() -> dict[str, tuple[str, ...]]:
         "win1258_composite": tuple(_to_win1258_composite(s) for s in _CANONICAL_SENTENCES),
         "tone_placement_variants": _TONE_VARIANT_SENTENCES,
         "mixed_real_world": _MIXED_REAL_WORLD_SENTENCES,
+        "teencode_social_chat": _TEENCODE_SOCIAL_SENTENCES,
     }
 
 
@@ -102,9 +111,12 @@ class ReferenceNfcBpeTokenizer:
     def __init__(self) -> None:
         vocab: set[str] = set()
         for sentence in (
-            _CANONICAL_SENTENCES + _TONE_VARIANT_SENTENCES + _MIXED_REAL_WORLD_SENTENCES
+            _CANONICAL_SENTENCES
+            + _TONE_VARIANT_SENTENCES
+            + _MIXED_REAL_WORLD_SENTENCES
+            + _TEENCODE_SOCIAL_SENTENCES
         ):
-            canonical = normalize(sentence, profile="tone-placement-v1")
+            canonical = normalize(sentence, profile="teencode-v1")
             for syl in extract_syllables(canonical):
                 if not syl.isascii():
                     vocab.add(syl)
@@ -167,6 +179,7 @@ class HuggingFaceTokenizerAdapter:
         from tokenizers import Tokenizer
 
         self.name = name or path.stem.replace("_", "/", 1)
+        self.path = path
         self._tok = Tokenizer.from_file(str(path))
 
     def count_word_tokens(self, word: str) -> int:
@@ -239,13 +252,39 @@ def audit_cached_hf_tokenizers(hf_dir: Path) -> list[dict]:
     if not hf_dir.is_dir():
         return []
     audits: list[dict] = []
+    has_hf_lib = False
+    try:
+        from tokenizers import Tokenizer  # noqa: F401
+
+        has_hf_lib = True
+    except ImportError:
+        pass
+
+    sample_nfd = unicodedata.normalize("NFD", _CANONICAL_SENTENCES[0])
+    sample_nfc = _CANONICAL_SENTENCES[0]
+    sample_tone_var = _TONE_VARIANT_SENTENCES[0]
+    sample_tone_canon = normalize(_TONE_VARIANT_SENTENCES[0], profile="tone-placement-v1")
+
     for path in sorted(hf_dir.glob("*.json")):
         repo_name = path.stem.replace("_", "/", 1)
         audit = audit_tokenizer_json(path, name=repo_name)
-        patched = patch_tokenizer_json(path)
-        patched_audit = audit_tokenizer_json(patched, name=repo_name)
-        assert patched_audit.has_nfc
-        audits.append(dataclasses.asdict(audit))
+        patched_tp = patch_tokenizer_json(path, profile="tone-placement-v1")
+        patched_audit = audit_tokenizer_json(patched_tp, name=repo_name)
+        assert patched_audit.has_nfc and patched_audit.has_tone_placement
+        row = dataclasses.asdict(audit)
+        if has_hf_lib:
+            from tokenizers import Tokenizer
+
+            raw_tok = Tokenizer.from_file(str(path))
+            standalone_tok = Tokenizer.from_str(json.dumps(patched_tp))
+            nfd_target = len(raw_tok.encode(sample_nfc, add_special_tokens=False).ids)
+            nfd_got = len(standalone_tok.encode(sample_nfd, add_special_tokens=False).ids)
+            tp_target = len(raw_tok.encode(sample_tone_canon, add_special_tokens=False).ids)
+            tp_got = len(standalone_tok.encode(sample_tone_var, add_special_tokens=False).ids)
+            assert nfd_got == nfd_target, f"{repo_name}: {nfd_got} != {nfd_target}"
+            assert tp_got == tp_target, f"{repo_name}: {tp_got} != {tp_target}"
+            row["standalone_patched_verified"] = True
+        audits.append(row)
     return audits
 
 
@@ -331,8 +370,8 @@ def run_benchmark(hf_dir: Path | None = None) -> dict:
     results: dict = {
         "unicode": unicodedata.unidata_version,
         "throughput_mb_s": {
-            "nfc-v1": measure_throughput_mb_s(datasets, "nfc-v1"),
-            "tone-placement-v1": measure_throughput_mb_s(datasets, "tone-placement-v1"),
+            prof: measure_throughput_mb_s(datasets, prof)
+            for prof in ("nfc-v1", "tone-placement-v1", "strip-diacritics-v1", "teencode-v1")
         },
         "provenance_and_reconstruction_verified": True,
         "hf_tokenizer_audits": hf_audits,
@@ -345,7 +384,9 @@ def run_benchmark(hf_dir: Path | None = None) -> dict:
             raw_m, _ = evaluate_category(tok, sentences, None)
             nfc_m, nfc_changed = evaluate_category(tok, sentences, "nfc-v1")
             tp_m, tp_changed = evaluate_category(tok, sentences, "tone-placement-v1")
-            assert raw_m.syllables == nfc_m.syllables == tp_m.syllables
+            sd_m, sd_changed = evaluate_category(tok, sentences, "strip-diacritics-v1")
+            tc_m, tc_changed = evaluate_category(tok, sentences, "teencode-v1")
+            assert raw_m.syllables == nfc_m.syllables == tp_m.syllables == sd_m.syllables
 
             def _with_tax(
                 raw_base: ProfileMetrics,
@@ -368,9 +409,13 @@ def run_benchmark(hf_dir: Path | None = None) -> dict:
                 "sentences": len(sentences),
                 "nfc_changed_sentences": nfc_changed,
                 "tone_placement_changed_sentences": tp_changed,
+                "strip_diacritics_changed_sentences": sd_changed,
+                "teencode_changed_sentences": tc_changed,
                 "raw": _with_tax(raw_m, tp_m, raw_m),
                 "nfc-v1": _with_tax(raw_m, tp_m, nfc_m),
                 "tone-placement-v1": _with_tax(raw_m, tp_m, tp_m),
+                "strip-diacritics-v1": _with_tax(raw_m, tp_m, sd_m),
+                "teencode-v1": _with_tax(raw_m, tp_m, tc_m),
             }
         results["tokenizers"][tok.name] = tok_report
 
@@ -388,6 +433,13 @@ def run_benchmark(hf_dir: Path | None = None) -> dict:
         ref["tone_placement_variants"]["tone-placement-v1"]["sub_syllable_fragmentation_rate_pct"]
         < ref["tone_placement_variants"]["nfc-v1"]["sub_syllable_fragmentation_rate_pct"]
     )
+    assert ref["teencode_social_chat"]["teencode_changed_sentences"] == len(
+        _TEENCODE_SOCIAL_SENTENCES
+    )
+    assert (
+        ref["teencode_social_chat"]["teencode-v1"]["sub_syllable_fragmentation_rate_pct"]
+        <= ref["teencode_social_chat"]["raw"]["sub_syllable_fragmentation_rate_pct"]
+    )
     return results
 
 
@@ -396,7 +448,8 @@ def format_table(results: dict) -> str:
     tp = results["throughput_mb_s"]
     lines.append(
         f"ViToken Lab Scorecard (Unicode {results['unicode']} | "
-        f"Rust Throughput: nfc-v1={tp['nfc-v1']} MB/s, tone-placement-v1={tp['tone-placement-v1']} MB/s | "
+        f"Rust MB/s: nfc={tp['nfc-v1']}, tone={tp['tone-placement-v1']}, "
+        f"strip={tp['strip-diacritics-v1']}, teencode={tp['teencode-v1']} | "
         f"Provenance Gate: PASS)"
     )
     if results.get("hf_tokenizer_audits"):
@@ -427,7 +480,12 @@ def format_table(results: dict) -> str:
         lines.append(header)
         lines.append("-" * len(header))
         for cat_name, data in categories.items():
-            for prof in ("raw", "nfc-v1", "tone-placement-v1"):
+            profs = ["raw", "nfc-v1", "tone-placement-v1"]
+            if cat_name == "nfc_canonical":
+                profs.append("strip-diacritics-v1")
+            elif cat_name == "teencode_social_chat":
+                profs.append("teencode-v1")
+            for prof in profs:
                 m = data[prof]
                 lines.append(
                     f"{cat_name:<25} | {prof:<19} | {m['tokens']:>6} | "

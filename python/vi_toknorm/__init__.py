@@ -1,4 +1,4 @@
-"""Unicode NFC and Vietnamese tone-placement normalization with half-open code-point source ranges."""
+"""Unicode NFC, Vietnamese tone-placement, diacritic-stripping, and teencode normalization with source ranges."""
 from dataclasses import dataclass
 
 from . import _native
@@ -22,6 +22,10 @@ _PROFILES = {
     "nfc-v1": "nfc-v1",
     "tone-placement": "tone-placement-v1",
     "tone-placement-v1": "tone-placement-v1",
+    "strip-diacritics": "strip-diacritics-v1",
+    "strip-diacritics-v1": "strip-diacritics-v1",
+    "teencode": "teencode-v1",
+    "teencode-v1": "teencode-v1",
 }
 
 

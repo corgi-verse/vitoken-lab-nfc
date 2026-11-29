@@ -83,6 +83,7 @@ def vector_checks(vectors):
 def generated_checks():
     rng = random.Random(SEED)
     alphabet = "aAbđĐệƯắầ הتカ가👩‍💻\n\t\0\u0344\u0306\u0301\u0323\u0315"
+    profiles = ("nfc-v1", "tone-placement-v1", "strip-diacritics-v1", "teencode-v1")
     for i in range(10_000):
         chars = []
         for _ in range(rng.randrange(1, 35)):
@@ -95,17 +96,15 @@ def generated_checks():
         result = normalize(source)
         assert result == unicodedata.normalize("NFC", source), i
         assert normalize(result) == result, i
-        tp_result = normalize(source, profile="tone-placement-v1")
-        assert normalize(tp_result, profile="tone-placement-v1") == tp_result, i
+        for prof in profiles[1:]:
+            p_res = normalize(source, profile=prof)
+            assert normalize(p_res, profile=prof) == p_res, (i, prof)
         if i % 20 == 0:
-            aligned = normalize_with_edits(source, retain_edit_text=True)
-            assert aligned.text == result
-            _verify_alignment_and_edits(source, aligned)
-            tp_aligned = normalize_with_edits(
-                source, profile="tone-placement-v1", retain_edit_text=True
-            )
-            assert tp_aligned.text == tp_result
-            _verify_alignment_and_edits(source, tp_aligned)
+            for prof in profiles:
+                p_res = normalize(source, profile=prof)
+                aligned = normalize_with_edits(source, profile=prof, retain_edit_text=True)
+                assert aligned.text == p_res and aligned.profile == prof
+                _verify_alignment_and_edits(source, aligned)
 
 
 def curated_checks():
@@ -213,7 +212,55 @@ def curated_checks():
         Edit((17, 19), (17, 19), "oá", "óa"),
     )
 
-    for profile in ("teencode-v1", "strip-diacritics-v1", "accent-restoration"):
+    strip_cases = {
+        "Tiếng Việt Đẹp": "Tieng Viet Dep",
+        "TRƯỜNG ĐẠI HỌC BÁCH KHOA HÀ NỘI": "TRUONG DAI HOC BACH KHOA HA NOI",
+        "a\u0306\u0301": "a",
+        "Đa\u0306\u0301k Lă\u0301k": "Dak Lak",
+        "hòa hoà": "hoa hoa",
+    }
+    for source, expected in strip_cases.items():
+        assert (
+            normalize(source, profile="strip-diacritics-v1")
+            == normalize(expected, profile="strip-diacritics-v1")
+            == expected
+        )
+        sd_edits = normalize_with_edits(
+            source, profile="strip-diacritics-v1", retain_edit_text=True
+        )
+        assert sd_edits.text == expected and sd_edits.profile == "strip-diacritics-v1"
+        _verify_alignment_and_edits(source, sd_edits)
+    assert normalize_with_edits("a\u0306\u0301", profile="strip-diacritics-v1").alignment == (
+        ((0, 3),),
+    )
+
+    teencode_cases = {
+        "ok, mai e qua nha": "ok, mai em qua nha",
+        "Ko đc đâu, mk đag bận vs cv trc r!": "Không được đâu, mình đang bận với cv trước rồi!",
+        "Mn cho mk hỏi bài tóan này giải ntn z?": "Mọi người cho mình hỏi bài toán này giải như thế nào vậy?",
+        "https://ko.example.vn/dc?k=1&e=2": "https://ko.example.vn/dc?k=1&e=2",
+        "ko_biet_dc": "ko_biet_dc",
+    }
+    for source, expected in teencode_cases.items():
+        assert (
+            normalize(source, profile="teencode-v1")
+            == normalize(expected, profile="teencode-v1")
+            == expected
+        )
+        tc_edits = normalize_with_edits(
+            source, profile="teencode-v1", retain_edit_text=True
+        )
+        assert tc_edits.text == expected and tc_edits.profile == "teencode-v1"
+        _verify_alignment_and_edits(source, tc_edits)
+    assert normalize_with_edits("ko", profile="teencode-v1").alignment == (
+        ((0, 2),),
+        ((0, 2),),
+        ((0, 2),),
+        ((0, 2),),
+        ((0, 2),),
+    )
+
+    for profile in ("accent-restoration", "unknown-profile"):
         for operation in (normalize, normalize_with_edits):
             try:
                 operation("hòa", profile=profile)
@@ -239,20 +286,41 @@ def curated_checks():
         check=True,
     )
     assert tp_cli.stdout == "hòa bình\n".encode()
+    sd_cli = subprocess.run(
+        [*cli, "--profile", "strip-diacritics-v1"],
+        input="Tiếng Việt Đẹp\n".encode(),
+        capture_output=True,
+        check=True,
+    )
+    assert sd_cli.stdout == "Tieng Viet Dep\n".encode()
+    tc_cli = subprocess.run(
+        [*cli, "--profile", "teencode-v1"],
+        input="ok, mai e qua nha, ko trễ\n".encode(),
+        capture_output=True,
+        check=True,
+    )
+    assert tc_cli.stdout == "ok, mai em qua nha, không trễ\n".encode()
 
-    # Verify Hugging Face tokenizer.json audit and NFC normalizer patching
+    # Verify Hugging Face tokenizer.json audit and NFC / tone-placement-v1 normalizer patching
     dummy_hf = {
         "model": {"type": "BPE", "vocab": {"▁hòa": 0, "▁hóa": 1, "▁hoà": 2}},
         "normalizer": None,
     }
     audit_before = audit_tokenizer_json(dummy_hf, name="dummy/bpe")
-    assert not audit_before.has_nfc and audit_before.vocab_size == 3
+    assert not audit_before.has_nfc and not audit_before.has_tone_placement
+    assert audit_before.vocab_size == 3
     assert audit_before.traditional_tone_vocab_hits == 2
     assert audit_before.new_style_tone_vocab_hits == 1
     patched_hf = patch_tokenizer_json(dummy_hf)
     audit_after = audit_tokenizer_json(patched_hf, name="dummy/bpe")
-    assert audit_after.has_nfc and patched_hf["normalizer"] == {"type": "NFC"}
+    assert audit_after.has_nfc and not audit_after.has_tone_placement
+    assert patched_hf["normalizer"] == {"type": "NFC"}
     assert patch_tokenizer_json(patched_hf) == patched_hf
+
+    patched_tp = patch_tokenizer_json(dummy_hf, profile="tone-placement-v1")
+    audit_tp = audit_tokenizer_json(patched_tp, name="dummy/bpe")
+    assert audit_tp.has_nfc and audit_tp.has_tone_placement
+    assert patch_tokenizer_json(patched_tp, profile="tone-placement-v1") == patched_tp
 
     seq_hf = {
         "model": {"type": "BPE", "vocab": {}},
@@ -261,13 +329,16 @@ def curated_checks():
             "normalizers": [{"type": "Prepend", "prepend": "▁"}],
         },
     }
-    patched_seq = patch_tokenizer_json(seq_hf)
-    assert audit_tokenizer_json(patched_seq).has_nfc
+    patched_seq = patch_tokenizer_json(seq_hf, profile="tone-placement-v1")
+    audit_seq = audit_tokenizer_json(patched_seq)
+    assert audit_seq.has_nfc and audit_seq.has_tone_placement
     assert patched_seq["normalizer"]["normalizers"][0] == {"type": "NFC"}
+    assert patched_seq["normalizer"]["normalizers"][-1] == {"type": "Prepend", "prepend": "▁"}
+
     for invalid in (b"x\xffy", b"x\xed\xa0\x80", b"x\xc0\x80", b"x\xe2\x82"):
         rejected = subprocess.run(cli, input=invalid, capture_output=True, check=False)
         assert rejected.returncode == 2 and not rejected.stdout and b"byte 1" in rejected.stderr
-    return len(cases) + len(tone_cases)
+    return len(cases) + len(tone_cases) + len(strip_cases) + len(teencode_cases)
 
 
 def main():

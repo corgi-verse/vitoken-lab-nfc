@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust 1.90.0
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.90.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Run Rust unit tests
+        run: cargo +1.90.0 test --locked
+
+      - name: Build Python wheel and install offline
+        run: |
+          uv python install 3.12.14
+          uv venv --python 3.12.14 .venv
+          uvx --from maturin==1.9.6 maturin build --release --locked --interpreter .venv/bin/python --out dist
+          uv pip install --offline --no-deps --python .venv/bin/python dist/*.whl
+
+      - name: Run Unicode 15.0.0 conformance & property checks
+        run: |
+          mkdir -p .cache
+          curl -fsSL https://www.unicode.org/Public/15.0.0/ucd/NormalizationTest.txt -o .cache/NormalizationTest.txt
+          curl -fsSL https://www.unicode.org/license.txt -o .cache/UNICODE-LICENSE.txt
+          .venv/bin/python checks/verify.py .cache/NormalizationTest.txt
+
+      - name: Run Vietnamese tokenization & fragmentation benchmark
+        run: .venv/bin/python checks/bench_tokens.py
